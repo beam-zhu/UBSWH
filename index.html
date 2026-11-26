@@ -3,8 +3,9 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-    <title>Warehouse v29.43-EXT-ISOLATION-FIX</title>
+    <title>Warehouse v29.44-PO-SPLIT-ZIP</title>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
     <style>
         :root { --primary: #1890ff; --success: #52c41a; --danger: #ff4d4f; --extra: #b37feb; --bg: #f5f7fa; }
         * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
@@ -63,7 +64,7 @@
 <div class="main-wrapper">
     <div class="panel-right">
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;">
-            <div class="ver-tag">Ver: v29.43-EXT-ISOLATION-FIX</div>
+            <div class="ver-tag">Ver: v29.44-PO-SPLIT-ZIP</div>
             <button class="btn-lang" onclick="toggleLanguage()" id="langToggleBtn">🌐 EN / 中文</button>
         </div>
 
@@ -645,7 +646,6 @@
         tbody.appendChild(fragment);
     }
 
-    // 🚀 addBatch 保持：带弹窗二次确认机制（非计划内EXT + 超配额警告）并无条件 100% 成功录入
     function addBatch() {
         const now = Date.now();
         if (now - lastSubmitTime < 1000) {
@@ -685,7 +685,6 @@
 
         if(inputItems.length === 0) return;
 
-        // 1. 🔍 非计划内 SKU 检查与弹窗二次确认
         if (dailyActive) {
             let unlistedSkus = [];
             inputItems.forEach(item => {
@@ -703,7 +702,6 @@
             }
         }
 
-        // 2. ⚠️ 超配额数量检查与确认弹窗
         if (dailyActive) {
             let currentScannedTotals = {};
             let activeScopeData = getFilteredActiveData();
@@ -820,29 +818,8 @@
         }
     }
 
-    function saveCsvFile(csvContent, fileName) {
-        try {
-            const blob = new Blob(["\uFEFF" + csvContent], { type: 'text/csv;charset=utf-8;' });
-            const link = document.createElement("a");
-            link.href = URL.createObjectURL(blob);
-            link.setAttribute("download", fileName);
-            document.body.appendChild(link);
-            link.click();
-            document.body.removeChild(link);
-        } catch (e) {
-            console.error("CSV Download Error:", e);
-            alert("下载 CSV 文件时出错: " + e.message);
-        }
-    }
-
-    function exportLogTxtOnly() {
+    function buildLogTxtContent() {
         const op = document.getElementById('opName').value.trim() || "User";
-        const cabinet = currentSelectedSheetName || "GLOBAL";
-        const dateStr = (typeof currentFilterDateDigits !== 'undefined' && currentFilterDateDigits) 
-                        ? currentFilterDateDigits 
-                        : getFormattedDateStr();
-        const logFileName = `${cabinet.trim() !== "" ? cabinet.trim() + '-' : ''}PUTAWAY-${op}-${dateStr}_LOG.txt`;
-
         let txtLines = [];
         if (auditLogPool && auditLogPool.length > 0) {
             auditLogPool.forEach(log => {
@@ -855,19 +832,14 @@
         } else {
             txtLines.push(`[${new Date().toLocaleString()}] [${op}] No operation modifications recorded in this session.`);
         }
-
-        let txtContent = txtLines.join("\r\n");
-        const blob = new Blob(["\uFEFF" + txtContent], { type: 'text/plain;charset=utf-8;' });
-        
-        const link = document.createElement("a");
-        link.href = URL.createObjectURL(blob);
-        link.setAttribute("download", logFileName);
-        document.body.appendChild(link);
-        link.click();
-        document.body.removeChild(link);
+        return txtLines.join("\r\n");
     }
 
-    function exportCsv() {
+    function formatCsvString(rowsArray) {
+        return rowsArray.map(e => e.map(cell => `"${String(cell ?? "").replace(/"/g, '""')}"`).join(",")).join("\n");
+    }
+
+    async function exportCsv() {
         try {
             const op = document.getElementById('opName').value.trim() || "User";
             
@@ -889,6 +861,9 @@
                 'ExpiryDate_YYYYMMDD', 'Quantity', 'Location', 'DateReceived_YYYYMMDD', 
                 'Received', 'Exception_Note', 'Operator'
             ];
+
+            // 拆分表只保留 B 列到 J 列（下标 1 到 9）
+            const splitHeaders = headers.slice(1, 10);
 
             let poQuotaPool = {};
             let defaultFallbackPo = "N/A";
@@ -973,7 +948,6 @@
                         });
                     }
                 } else {
-                    // 🚀 核心修改：针对 EXT / 非计划内 SKU，独立保留其原始 PO（或柜号作为独立标识），不参与常规 PO 消耗配额拆分
                     unmergedRows.push({
                         po: rowOriginalPo,
                         sku: fullSku,
@@ -991,7 +965,6 @@
                 }
             });
 
-            // 💡 关键：精简合并 Map 的 Key，确保“同 PO + 同 SKU + 同 Location”无论输入几次、操作员大小写或 Note 是否有差异，百分之百聚合成唯一一行并累加数量
             let mergedMap = new Map();
 
             unmergedRows.forEach(item => {
@@ -1000,7 +973,6 @@
                 let locStr = String(item.loc || "").trim().toUpperCase();
                 let noteStr = String(item.note || "").trim().toUpperCase();
 
-                // 使用严格的 PO + SKU + Location + Note 作为唯一键聚合，确保 EXT 独立，普通项正确合并
                 let key = `${poStr}||${skuStr}||${locStr}||${noteStr}`;
 
                 if (mergedMap.has(key)) {
@@ -1011,25 +983,56 @@
                 }
             });
 
-            let csvRows = [headers];
+            let masterRows = [headers];
+            let poGroups = new Map();
 
             mergedMap.forEach(r => {
-                csvRows.push([
+                let fullRow = [
                     r.po, r.sku, r.name, r.batch, r.supplierSku,
                     r.expiry, r.qty, r.loc, r.date,
                     r.received, r.note, r.op
-                ]);
+                ];
+                masterRows.push(fullRow);
+
+                let rawPo = String(r.po || "N/A").trim() || "N/A";
+                if (!poGroups.has(rawPo)) {
+                    poGroups.set(rawPo, { totalQty: 0, rows: [] });
+                }
+                let group = poGroups.get(rawPo);
+                group.totalQty += (Number(r.qty) || 0);
+                // 仅保留 B 列到 J 列（下标 1 到 9）
+                group.rows.push(fullRow.slice(1, 10));
             });
 
-            let dataCsvContent = csvRows.map(e => e.map(cell => `"${String(cell).replace(/"/g, '""')}"`).join(",")).join("\n");
+            const zip = new JSZip();
             const dataFileName = getFormattedFileName();
-            saveCsvFile(dataCsvContent, dataFileName);
+            const baseNameWithoutExt = dataFileName.replace(/\.csv$/i, "");
+            const logFileName = `${baseNameWithoutExt}_LOG.txt`;
+            const zipFileName = `${baseNameWithoutExt}.zip`;
 
-            setTimeout(() => {
-                if (typeof exportLogTxtOnly === 'function') {
-                    exportLogTxtOnly();
-                }
-            }, 600);
+            // 1. 打包总表 CSV
+            zip.file(dataFileName, "\uFEFF" + formatCsvString(masterRows));
+
+            // 2. 打包各拆分 PO CSV（命名规则：去连字符的PO号-本PO总数量.csv，如 PO01739-60.csv）
+            poGroups.forEach((group, poName) => {
+                let cleanPoCode = poName.replace(/-/g, "").replace(/[\\/:*?"<>|]/g, "_");
+                let totalQtyFormatted = Number.isInteger(group.totalQty) ? group.totalQty : Number(group.totalQty.toFixed(4));
+                let poFileName = `${cleanPoCode}-${totalQtyFormatted}.csv`;
+                let poCsvRows = [splitHeaders, ...group.rows];
+                zip.file(poFileName, "\uFEFF" + formatCsvString(poCsvRows));
+            });
+
+            // 3. 打包日志 TXT
+            zip.file(logFileName, "\uFEFF" + buildLogTxtContent());
+
+            const zipBlob = await zip.generateAsync({ type: "blob" });
+            const link = document.createElement("a");
+            link.href = URL.createObjectURL(zipBlob);
+            link.setAttribute("download", zipFileName);
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+            setTimeout(() => URL.revokeObjectURL(link.href), 2000);
 
         } catch (err) {
             console.error("Export error caught:", err);
