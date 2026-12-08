@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-    <title>Warehouse v29.44-PO-SPLIT-ZIP</title>
+    <title>Warehouse v29.45-SHARED-AUDIT-LOG</title>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
     <style>
@@ -64,7 +64,7 @@
 <div class="main-wrapper">
     <div class="panel-right">
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;">
-            <div class="ver-tag">Ver: v29.44-PO-SPLIT-ZIP</div>
+            <div class="ver-tag">Ver: v29.45-SHARED-AUDIT-LOG</div>
             <button class="btn-lang" onclick="toggleLanguage()" id="langToggleBtn">🌐 EN / 中文</button>
         </div>
 
@@ -224,20 +224,55 @@
         return str;
     }
 
-    function recordLogAction(actionType, detail) {
+    function mergeAuditLogs(incomingLogs) {
+        if (!Array.isArray(incomingLogs) || incomingLogs.length === 0) return;
+        const seen = new Set(
+            auditLogPool.map(l => `${l.Timestamp || ''}||${l.Operator || ''}||${l.Cabinet || ''}||${l.Action || ''}||${l.Detail || ''}`)
+        );
+        incomingLogs.forEach(log => {
+            if (!log) return;
+            const normalized = typeof log === 'object' ? {
+                Timestamp: String(log.Timestamp || ''),
+                Operator: String(log.Operator || 'User'),
+                Cabinet: String(log.Cabinet || 'GLOBAL'),
+                Action: String(log.Action || ''),
+                Detail: String(log.Detail || '')
+            } : {
+                Timestamp: '',
+                Operator: 'User',
+                Cabinet: 'GLOBAL',
+                Action: 'SYNC_LOG',
+                Detail: String(log)
+            };
+            const sig = `${normalized.Timestamp}||${normalized.Operator}||${normalized.Cabinet}||${normalized.Action}||${normalized.Detail}`;
+            if (!seen.has(sig)) {
+                seen.add(sig);
+                auditLogPool.push(normalized);
+            }
+        });
+        auditLogPool.sort((a, b) => String(a.Timestamp || '').localeCompare(String(b.Timestamp || '')));
+        localStorage.setItem('wh_v828_audit_logs', JSON.stringify(auditLogPool));
+    }
+
+    function recordLogAction(actionType, detail, syncToCloud = true) {
         const now = new Date();
         const timeStr = `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}-${String(now.getDate()).padStart(2,'0')} ${now.toTimeString().split(' ')[0]}`;
         const op = document.getElementById('opName').value.trim() || "User";
         const cabinet = currentSelectedSheetName || "GLOBAL";
         
-        auditLogPool.push({
+        const entry = {
             "Timestamp": timeStr,
             "Operator": op,
             "Cabinet": cabinet,
             "Action": actionType,
             "Detail": detail
-        });
-        localStorage.setItem('wh_v828_audit_logs', JSON.stringify(auditLogPool));
+        };
+
+        mergeAuditLogs([entry]);
+
+        if (syncToCloud) {
+            sendJsonpAction({ action: "insertLog", logData: JSON.stringify(entry) });
+        }
     }
 
     function toggleLanguage() {
@@ -437,9 +472,16 @@
     }
 
     window.jsonpCallback = function(response) {
-        if (response && response.pool !== undefined) { rawNetworkPool = response.pool; } 
-        else if (Array.isArray(response)) { rawNetworkPool = response; } 
-        else { return; }
+        if (response && response.pool !== undefined) {
+            rawNetworkPool = response.pool;
+            if (Array.isArray(response.logs)) {
+                mergeAuditLogs(response.logs);
+            }
+        } else if (Array.isArray(response)) {
+            rawNetworkPool = response;
+        } else {
+            return;
+        }
 
         filterNetworkDataByCurrentDate();
     };
@@ -467,10 +509,11 @@
         var paramsStr = "";
         for (var key in params) { paramsStr += "&" + key + "=" + encodeURIComponent(params[key]); }
         var url = APP_SCRIPT_URL + (APP_SCRIPT_URL.includes("?") ? "" : "?") + paramsStr + "&t=" + Date.now();
-        var script = document.createElement("script"); script.src = url; script.id = "jsonp_action_script";
-        var oldScript = document.getElementById("jsonp_action_script");
-        if(oldScript) oldScript.parentNode.removeChild(oldScript);
+        var script = document.createElement("script"); script.src = url; script.id = "jsonp_action_script_" + Date.now() + "_" + Math.random().toString(36).substr(2, 4);
         document.getElementsByTagName("head")[0].appendChild(script);
+        setTimeout(() => {
+            if (script && script.parentNode) script.parentNode.removeChild(script);
+        }, 10000);
     }
 
     function fetchCloudLocations() {
@@ -685,8 +728,8 @@
 
         if(inputItems.length === 0) return;
 
+        let unlistedSkus = [];
         if (dailyActive) {
-            let unlistedSkus = [];
             inputItems.forEach(item => {
                 let inDaily = dbDailyList.some(d => d.sku === item.sku);
                 if (!inDaily) {
@@ -702,6 +745,7 @@
             }
         }
 
+        let overQuotaSkus = [];
         if (dailyActive) {
             let currentScannedTotals = {};
             let activeScopeData = getFilteredActiveData();
@@ -714,7 +758,6 @@
                 dailyPlanMap[d.sku] = (dailyPlanMap[d.sku] || 0) + d.plan;
             });
 
-            let overQuotaSkus = [];
             inputItems.forEach(item => {
                 let planTotal = dailyPlanMap[item.sku];
                 if (planTotal !== undefined) {
@@ -749,8 +792,14 @@
             batchRowsForGAS.push([rowUniqueId, item.sku, finalLongSku, finalGoodsName, item.qty, finalCorrectLocation, "Patiki Warehouse: " + finalCorrectLocation, todayRealDateStr, op]);
             temporaryLocalBatch.push({ id: rowUniqueId, _originSKU: item.sku, SKU: finalLongSku, Name: finalGoodsName, Quantity: item.qty, Location: finalCorrectLocation, FullLocation: "Patiki Warehouse: " + finalCorrectLocation, Date: todayRealDateStr, Operator: op });
             
-            recordLogAction("BATCH_SCAN", `Scanned SKU (New/Old): ${item.sku}, Qty: ${item.qty}, Loc: ${finalCorrectLocation}`);
+            const isExtItem = unlistedSkus.includes(item.sku);
+            const actionName = isExtItem ? "EXT_SCAN" : "BATCH_SCAN";
+            recordLogAction(actionName, `${isExtItem ? '[EXT] ' : ''}Scanned SKU: ${item.sku}, Qty: ${item.qty}, Loc: ${finalCorrectLocation}`);
         });
+
+        if (overQuotaSkus.length > 0) {
+            recordLogAction("OVER_QUOTA_SAVE", `Over-quota confirmed at Loc [${finalCorrectLocation}]: ${overQuotaSkus.join(' ; ')}`);
+        }
 
         if (currentFilterDateDigits === todayRealDateStr) {
             data = [...data, ...temporaryLocalBatch]; 
@@ -862,7 +911,6 @@
                 'Received', 'Exception_Note', 'Operator'
             ];
 
-            // 拆分表只保留 B 列到 J 列（下标 1 到 9）
             const splitHeaders = headers.slice(1, 10);
 
             let poQuotaPool = {};
@@ -1000,7 +1048,6 @@
                 }
                 let group = poGroups.get(rawPo);
                 group.totalQty += (Number(r.qty) || 0);
-                // 仅保留 B 列到 J 列（下标 1 到 9）
                 group.rows.push(fullRow.slice(1, 10));
             });
 
@@ -1010,10 +1057,8 @@
             const logFileName = `${baseNameWithoutExt}_LOG.txt`;
             const zipFileName = `${baseNameWithoutExt}.zip`;
 
-            // 1. 打包总表 CSV
             zip.file(dataFileName, "\uFEFF" + formatCsvString(masterRows));
 
-            // 2. 打包各拆分 PO CSV（命名规则：去连字符的PO号-本PO总数量.csv，如 PO01739-60.csv）
             poGroups.forEach((group, poName) => {
                 let cleanPoCode = poName.replace(/-/g, "").replace(/[\\/:*?"<>|]/g, "_");
                 let totalQtyFormatted = Number.isInteger(group.totalQty) ? group.totalQty : Number(group.totalQty.toFixed(4));
@@ -1022,7 +1067,6 @@
                 zip.file(poFileName, "\uFEFF" + formatCsvString(poCsvRows));
             });
 
-            // 3. 打包日志 TXT
             zip.file(logFileName, "\uFEFF" + buildLogTxtContent());
 
             const zipBlob = await zip.generateAsync({ type: "blob" });
