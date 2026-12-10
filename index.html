@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-    <title>Warehouse v29.45-SHARED-AUDIT-LOG</title>
+    <title>Warehouse v29.46-EXT-EXCLUDE-PO-SPLIT</title>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
     <style>
@@ -64,7 +64,7 @@
 <div class="main-wrapper">
     <div class="panel-right">
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;">
-            <div class="ver-tag">Ver: v29.45-SHARED-AUDIT-LOG</div>
+            <div class="ver-tag">Ver: v29.46-EXT-EXCLUDE-PO-SPLIT</div>
             <button class="btn-lang" onclick="toggleLanguage()" id="langToggleBtn">🌐 EN / 中文</button>
         </div>
 
@@ -1040,15 +1040,20 @@
                     r.expiry, r.qty, r.loc, r.date,
                     r.received, r.note, r.op
                 ];
+                // 总表保留所有记录（含 EXT）
                 masterRows.push(fullRow);
 
-                let rawPo = String(r.po || "N/A").trim() || "N/A";
-                if (!poGroups.has(rawPo)) {
-                    poGroups.set(rawPo, { totalQty: 0, rows: [] });
+                // PO 拆分表不显示 EXT 记录
+                let isExtraItem = String(r.note || "").trim().toUpperCase() === "EXT";
+                if (!isExtraItem) {
+                    let rawPo = String(r.po || "N/A").trim() || "N/A";
+                    if (!poGroups.has(rawPo)) {
+                        poGroups.set(rawPo, { totalQty: 0, rows: [] });
+                    }
+                    let group = poGroups.get(rawPo);
+                    group.totalQty += (Number(r.qty) || 0);
+                    group.rows.push(fullRow.slice(1, 10));
                 }
-                let group = poGroups.get(rawPo);
-                group.totalQty += (Number(r.qty) || 0);
-                group.rows.push(fullRow.slice(1, 10));
             });
 
             const zip = new JSZip();
