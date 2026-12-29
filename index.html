@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-    <title>Warehouse v29.46-EXT-EXCLUDE-PO-SPLIT</title>
+    <title>Warehouse Putaway V2.0</title>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
     <style>
@@ -57,14 +57,42 @@
         .cb-sync { background: #f6ffed; border: 1px solid #b7eb8f; color: #52c41a; }
         .cb-daily { background: #f9f0ff; border: 1px solid #d3ade6; color: #531dab; }
         .ver-tag { font-size: 10px; color: #8c8c8c; text-align: right; margin-bottom: 2px; }
-    </style>
+        .btn-cin7 { background: #087e76; color: white; height: 48px; font-size: 14px; flex-shrink: 0; margin-top: 6px; }
+        .btn-cin7:disabled { background: #9ba8a8; cursor: not-allowed; }
+    
+        /* Urban Sales warehouse apps · StockCheck palette */
+        :root { color-scheme: light; --primary: #C8AF52; --brand-black: #252522; --brand-yellow: #E3CF7E; --bg: #F7F7F4; }
+        body { color: var(--brand-black); background: var(--bg); }
+        .panel-right > div:first-child { background: var(--brand-black); border-radius: 8px; border-bottom: 3px solid var(--brand-yellow); padding: 8px 10px; }
+        .ver-tag { color: var(--brand-yellow); font-weight: 700; font-size: 12px; }
+        .card, .table-wrap { border-color: #deded6; box-shadow: 0 2px 8px rgba(37,37,34,.04); }
+        input, select { color: var(--brand-black); border-color: #d0d0c7; background: #fff; }
+        input:focus-visible, select:focus-visible, button:focus-visible { outline: 2px solid #9a7b20; outline-offset: 2px; }
+        .loc-input { border-color: var(--primary); background: #fff9e6; color: #252522; }
+        .select-daily-box { color: var(--brand-black); background: #f8f4e1; border-color: var(--primary); }
+        .btn-save { background: var(--brand-yellow); color: var(--brand-black); border: 1px solid var(--primary); }
+        .btn-save:not(:disabled):hover { background: #d8bf66; }
+        .btn-lang { background: var(--brand-yellow); color: var(--brand-black); }
+        .btn-export { background: var(--brand-black); color: #fff; }
+        .btn-export:hover { background: #3f3f38; }
+        .btn-cin7 { background: var(--brand-yellow); color: var(--brand-black); border: 1px solid var(--primary); }
+        .btn-cin7:not(:disabled):hover { background: #d8bf66; }
+        .btn-cin7:disabled { background: #e9e7dd; color: #8b887b; border-color: #dedbd1; }
+        #btnClearScreen, #btnRecoverBackup { color: var(--brand-black)!important; border-color: #b6a66d!important; background: #faf7ea!important; }
+        th { color: #f1e3a4; background: var(--brand-black); }
+        th, td { border-bottom-color: #e9e9e2; }
+        .td-loc { color: #626259; }
+        .edit-input { border-color: var(--primary); }
+        /* Row discrepancy and connectivity status colors intentionally retained. */
+
+</style>
 </head>
 <body onclick="unlockAudio()">
 
 <div class="main-wrapper">
     <div class="panel-right">
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;">
-            <div class="ver-tag">Ver: v29.46-EXT-EXCLUDE-PO-SPLIT</div>
+            <div class="ver-tag">Ver: Putaway V2.0.3</div>
             <button class="btn-lang" onclick="toggleLanguage()" id="langToggleBtn">🌐 EN / 中文</button>
         </div>
 
@@ -72,6 +100,7 @@
         <div class="cloud-banner cb-loc" id="locCloudStat">☁️ 公司库位表 (A-U列) 正在连接...</div>
         <div class="cloud-banner cb-daily" id="dailyCloudStat">☁️ 正在一次性拉取云端所有柜号 JSON...</div>
         <div class="cloud-banner cb-sync" id="networkStat">📡 多端协同联网实时同步中...</div>
+        <div class="cloud-banner" id="auditCloudStat" style="border:1px solid #C8AF52;background:#F7F7F4;color:#252522">审计日志 · 等待云端</div>
 
         <div class="card">
             <!-- 柜号选择 -->
@@ -117,10 +146,13 @@
             </table>
         </div>
         <button class="btn btn-export" id="btnExport" onclick="exportCsv()">EXPORT DATA CSV</button>
+        <button class="btn btn-cin7" id="btnCin7" onclick="openCin7Manager()" hidden>UPLOAD TO CIN7 · 管理端</button>
     </div>
 </div>
 
 <script>
+    // Paste the new manager Web App /exec URL here after deployment.
+    const CIN7_MANAGER_URL = "https://script.google.com/a/macros/urbansales.co.nz/s/AKfycbyPpMzDDMdpQHMdBl_IIBybp5j24WsHCGSVPeRRtVAZNTT4LbrJ61tM5C8HWZyCuxncPw/exec";
     const FILE1_URL = "https://docs.google.com/spreadsheets/d/e/2PACX-1vR8x1PYnDYTCIvzG5qoq_syoxgAJ4m6FGoMJb6W9bEQ-HwUVCiJV7PGkR8o80qT7r6I_GkL4cgWguvw/pub?gid=1763823264&single=true&output=csv";
     const FILE2_URL = "https://docs.google.com/spreadsheets/d/e/2PACX-1vQBh1fAm0-5pIJyHCRVDTt_n3vYILct87elf6_dJ9KvtZ126d-LYsgVkEaGKaZmti9lvFByG5LIc1dR/pub?gid=326617304&single=true&output=csv";
     const FIXED_LOC_CLOUD_URL = "https://docs.google.com/spreadsheets/d/e/2PACX-1vStLtLccpDSfrf_yU_T9WrNcZufN29BqkDsVS2r9ql1INK_61uA8UetkiW4DZ4_dv63o-DHzFz0tOAq/pub?gid=1276542862&single=true&output=csv";
@@ -224,61 +256,194 @@
         return str;
     }
 
-    function mergeAuditLogs(incomingLogs) {
-        if (!Array.isArray(incomingLogs) || incomingLogs.length === 0) return;
-        const seen = new Set(
-            auditLogPool.map(l => `${l.Timestamp || ''}||${l.Operator || ''}||${l.Cabinet || ''}||${l.Action || ''}||${l.Detail || ''}`)
-        );
-        incomingLogs.forEach(log => {
-            if (!log) return;
-            const normalized = typeof log === 'object' ? {
-                Timestamp: String(log.Timestamp || ''),
-                Operator: String(log.Operator || 'User'),
-                Cabinet: String(log.Cabinet || 'GLOBAL'),
-                Action: String(log.Action || ''),
-                Detail: String(log.Detail || '')
-            } : {
-                Timestamp: '',
-                Operator: 'User',
-                Cabinet: 'GLOBAL',
-                Action: 'SYNC_LOG',
-                Detail: String(log)
-            };
-            const sig = `${normalized.Timestamp}||${normalized.Operator}||${normalized.Cabinet}||${normalized.Action}||${normalized.Detail}`;
-            if (!seen.has(sig)) {
-                seen.add(sig);
-                auditLogPool.push(normalized);
-            }
-        });
-        auditLogPool.sort((a, b) => String(a.Timestamp || '').localeCompare(String(b.Timestamp || '')));
-        localStorage.setItem('wh_v828_audit_logs', JSON.stringify(auditLogPool));
+    // Reliable cross-device audit: per-event persistent outbox; no data-action retry.
+    const AUDIT_PENDING_PREFIX = "wh_v203_audit_pending:";
+    const AUDIT_CACHE_KEY = "wh_v828_audit_logs";
+    let auditCloudLogs = [], auditPending = new Map(), auditFlushPromise = null;
+    let auditCloudTime = 0, auditSyncError = "", auditStorageWarning = "", auditTimer = null;
+    let auditRecoveryDone = false, auditExporting = false, auditDevice = "";
+    function auditId() {
+        return (window.crypto && crypto.randomUUID) ? crypto.randomUUID() :
+            "evt-"+Date.now().toString(36)+"-"+Math.random().toString(36).slice(2)+"-"+Math.random().toString(36).slice(2);
     }
-
-    function recordLogAction(actionType, detail, syncToCloud = true) {
-        const now = new Date();
-        const timeStr = `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}-${String(now.getDate()).padStart(2,'0')} ${now.toTimeString().split(' ')[0]}`;
-        const op = document.getElementById('opName').value.trim() || "User";
-        const cabinet = currentSelectedSheetName || "GLOBAL";
-        
-        const entry = {
-            "Timestamp": timeStr,
-            "Operator": op,
-            "Cabinet": cabinet,
-            "Action": actionType,
-            "Detail": detail
-        };
-
-        mergeAuditLogs([entry]);
-
-        if (syncToCloud) {
-            sendJsonpAction({ action: "insertLog", logData: JSON.stringify(entry) });
+    function auditDeviceId() {
+        if (auditDevice) return auditDevice;
+        try {
+            auditDevice=localStorage.getItem("wh_v203_audit_device")||"device-"+auditId().slice(0,12);
+            localStorage.setItem("wh_v203_audit_device",auditDevice);
+        } catch(e) { auditDevice=auditDevice||"device-"+auditId().slice(0,12);auditStorageWarning="Local storage unavailable"; }
+        return auditDevice;
+    }
+    function auditTime(value) {
+        const s=String(value??"").trim();
+        if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(s)) return s;
+        const d=value instanceof Date?value:new Date(s);
+        if ((!/GMT|T\d{2}:/.test(s)&&!(value instanceof Date))||isNaN(d.getTime())) return s;
+        const parts=new Intl.DateTimeFormat("en-GB",{timeZone:"Pacific/Auckland",year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",second:"2-digit",hourCycle:"h23"}).formatToParts(d);
+        const a=Object.fromEntries(parts.map(p=>[p.type,p.value]));
+        return a.year+"-"+a.month+"-"+a.day+" "+a.hour+":"+a.minute+":"+a.second;
+    }
+    function normalizeAudit(log) {
+        if (typeof log !== "object" || log === null) return {Timestamp:"",Operator:"User",Cabinet:"GLOBAL",Action:"SYNC_LOG",Detail:String(log??""),EventID:"",Device:"",Source:"LEGACY"};
+        const norm=x=>String(x??"").trim();
+        return {Timestamp:auditTime(log.Timestamp),Operator:norm(log.Operator)||"User",Cabinet:norm(log.Cabinet)||"GLOBAL",Action:norm(log.Action),Detail:norm(log.Detail),EventID:norm(log.EventID),Device:norm(log.Device),Source:norm(log.Source)||"LEGACY"};
+    }
+    function auditSig(log){return JSON.stringify([log.Timestamp,log.Operator,log.Cabinet,log.Action,log.Detail]);}
+    function auditStatus() {
+        const el=document.getElementById("auditCloudStat");if(!el)return;
+        const warning=auditSyncError||auditStorageWarning;
+        el.textContent=currentLang==="zh"?
+          "审计日志 · 云端 "+auditCloudLogs.length+" 条 · 本机待同步 "+auditPending.size+" 条"+(warning?" · "+warning:(!auditCloudTime?" · 等待云端":"")):
+          "Audit logs · Cloud "+auditCloudLogs.length+" · Pending "+auditPending.size+(warning?" · "+warning:(!auditCloudTime?" · Waiting for cloud":""));
+        el.style.background=warning?"#fff1f0":auditPending.size?"#fff9e6":"#f7f7f4";
+        el.style.color=warning?"#9c2929":"#252522";
+        el.style.borderColor=warning?"#e6a5a5":"#C8AF52";
+    }
+    function auditCachedRows() {
+        try {const x=JSON.parse(localStorage.getItem(AUDIT_CACHE_KEY)||"[]");return Array.isArray(x)?x:[];}catch(e){return [];}
+    }
+    function mergeAuditLogs(incomingLogs) {
+        const combined=[...auditLogPool,...(Array.isArray(incomingLogs)?incomingLogs:[])].filter(Boolean).map(normalizeAudit);
+        const modernSigs=new Set(combined.filter(x=>x.EventID).map(auditSig));
+        const ids=new Map(),legacy=new Map();
+        for(const e of combined){
+            if(e.EventID)ids.set(e.EventID,e);
+            else if(!modernSigs.has(auditSig(e)))legacy.set(auditSig(e),e);
         }
+        auditLogPool=[...ids.values(),...legacy.values()].sort((a,b)=>a.Timestamp.localeCompare(b.Timestamp));
+        try{localStorage.setItem(AUDIT_CACHE_KEY,JSON.stringify(auditLogPool));}catch(e){auditStorageWarning="Local log cache full; keep this page open";}
+        auditStatus();
+    }
+    function auditLoadPending() {
+        try{
+            for(let i=0;i<localStorage.length;i++){
+                const k=localStorage.key(i);
+                if(k&&k.startsWith(AUDIT_PENDING_PREFIX)){
+                    const e=normalizeAudit(JSON.parse(localStorage.getItem(k)));
+                    if(e.EventID&&k===AUDIT_PENDING_PREFIX+e.EventID)auditPending.set(e.EventID,e);
+                }
+            }
+        }catch(e){auditStorageWarning="Cannot read pending log cache";}
+    }
+    function auditEnqueue(entry) {
+        const e=normalizeAudit(entry);auditPending.set(e.EventID,e);
+        try{localStorage.setItem(AUDIT_PENDING_PREFIX+e.EventID,JSON.stringify(e));}
+        catch(err){auditStorageWarning="Pending log not yet stored locally; keep this page open";}
+        mergeAuditLogs([e]);auditSchedule();
+        return e;
+    }
+    function recordLogAction(actionType, detail, syncToCloud = true) {
+        const entry={Timestamp:auditTime(new Date()),Operator:document.getElementById("opName").value.trim()||"User",
+            Cabinet:currentSelectedSheetName||"GLOBAL",Action:actionType,Detail:detail,EventID:auditId(),
+            Device:auditDeviceId(),Source:"USER_ACTION"};
+        if(syncToCloud)auditEnqueue(entry);else mergeAuditLogs([entry]);
+    }
+    function auditAck(id) {
+        auditPending.delete(id);
+        try{localStorage.removeItem(AUDIT_PENDING_PREFIX+id);}catch(e){auditStorageWarning="Could not clear confirmed log from local cache";}
+    }
+    function auditRecoverLegacy(cloud) {
+        // Older devices only cached the five original fields. Restore only
+        // entries missing from a successful cloud read, with an explicit
+        // recovered/unverified label (old events were not acknowledged).
+        auditLoadPending();
+        const sigs=new Set([...cloud,...auditPending.values()].map(auditSig));
+        for(const raw of [...auditCachedRows(),...auditLogPool]){
+            const e=normalizeAudit(raw),sig=auditSig(e);
+            if(e.EventID||!e.Timestamp||!e.Action||sigs.has(sig))continue;
+            sigs.add(sig);auditEnqueue({...e,EventID:auditId(),Device:auditDeviceId(),Source:"LEGACY_RECOVERED_UNVERIFIED"});
+        }
+    }
+    function auditAcceptCloud(logs,recover=false) {
+        if(!Array.isArray(logs))throw Error("Cloud audit response has no logs array");
+        auditCloudLogs=logs.filter(Boolean).map(normalizeAudit);auditCloudTime=Date.now();
+        if(recover||!auditRecoveryDone){auditRecoveryDone=true;auditRecoverLegacy(auditCloudLogs);}
+        mergeAuditLogs(auditCloudLogs);
+        const ids=new Map(auditCloudLogs.filter(e=>e.EventID).map(e=>[e.EventID,e]));
+        for(const [id,e] of auditPending)if(ids.has(id)&&auditSig(ids.get(id))===auditSig(e))auditAck(id);
+        auditStatus();
+    }
+    function auditRequest(action,params={}) {
+        return new Promise((resolve,reject)=>{
+            const cb="pwAuditCb_"+auditId().replace(/[^A-Za-z0-9_]/g,"_");
+            const script=document.createElement("script"),u=new URL(APP_SCRIPT_URL);
+            u.searchParams.set("action",action);u.searchParams.set("callback",cb);u.searchParams.set("t",Date.now());
+            Object.entries(params).forEach(([k,v])=>u.searchParams.set(k,v));
+            let done=false,timer;
+            function finish(err,result){
+                if(done)return;done=true;clearTimeout(timer);
+                if(script.parentNode)script.parentNode.removeChild(script);
+                delete window[cb];err?reject(err):resolve(result);
+            }
+            window[cb]=r=>r&&r.status!=="error"?finish(null,r):finish(Error(r?.message||"Invalid audit response"));
+            script.onerror=()=>finish(Error("Audit connection failed"));
+            timer=setTimeout(()=>finish(Error("Audit request timed out")),30000);
+            script.src=u.href;document.head.appendChild(script);
+        });
+    }
+    async function auditReadLatest(recover=false) {
+        const r=await auditRequest("getLogs");
+        if(r.status!=="logs"||!Array.isArray(r.logs))throw Error("Invalid cloud logs response");
+        auditAcceptCloud(r.logs,recover);return auditCloudLogs;
+    }
+    function auditSchedule(delay=700) {
+        if(auditTimer!==null)return;
+        auditTimer=setTimeout(()=>{auditTimer=null;flushAuditQueue();},delay);
+    }
+    async function flushAuditQueue() {
+        if(auditFlushPromise)return auditFlushPromise;
+        auditFlushPromise=(async()=>{
+            auditLoadPending();
+            try{
+                // Limit queued GET size and flush serially so acknowledgements
+                // cannot arrive out of order or interrupt the normal scan poll.
+                for(let count=0;count<20&&auditPending.size;count++){
+                    let batch=[];
+                    for(const e of auditPending.values()){
+                        if(batch.length&&(batch.length>=6||encodeURIComponent(JSON.stringify([...batch,e])).length>1500))break;
+                        batch.push(e);
+                    }
+                    const r=await auditRequest("insertLogs",{logsData:JSON.stringify(batch)});
+                    if(r.status!=="log_saved"||!Array.isArray(r.accepted)||!batch.every(e=>r.accepted.includes(e.EventID)))throw Error("Missing audit save acknowledgement");
+                    batch.forEach(e=>auditAck(e.EventID));
+                }
+                auditSyncError="";
+            }catch(e){auditSyncError=e.message||"Audit sync failed";}
+            auditStatus();return auditPending.size===0;
+        })();
+        try{return await auditFlushPromise;}finally{auditFlushPromise=null;if(auditPending.size)auditSchedule(auditSyncError?6500:700);}
+    }
+    async function prepareAuditExport() {
+        let cloudOK=false,readError="",latest=[];
+        try{
+            latest=(await auditReadLatest(true)).slice();
+            if(auditPending.size||auditFlushPromise){
+                await flushAuditQueue();
+                latest=(await auditReadLatest()).slice();
+            }
+            cloudOK=true;
+        }catch(e){readError=e.message;}
+        auditLoadPending();
+        const base=cloudOK?latest:auditLogPool;
+        const rows=base.slice(),ids=new Set(base.map(e=>e.EventID).filter(Boolean)),sigs=new Set(base.map(auditSig));
+        for(const e of auditPending.values()){
+            if(ids.has(e.EventID)||(e.Source==="LEGACY_RECOVERED_UNVERIFIED"&&sigs.has(auditSig(e))))continue;
+            rows.push({...e,Source:e.Source+" / LOCAL_PENDING"});
+        }
+        if(!cloudOK||auditPending.size||auditStorageWarning){
+            const reason=readError||auditSyncError||auditStorageWarning||"Some audit logs are pending";
+            if(!confirm((currentLang==="zh"?"⚠️ 日志未完全确认："+reason+"\n继续导出？报告会明确标记为不完整。":"Audit logs not fully verified: "+reason+"\nExport with INCOMPLETE warning?")))throw Error("Export cancelled: audit logs not fully synced");
+        }
+        const info=cloudOK&&!auditPending.size&&!auditStorageWarning?
+            "ALL CLOUD HISTORY — latest cloud read at "+auditTime(new Date()):
+            "INCOMPLETE — cloud read "+(cloudOK?"OK":"FAILED")+", local pending "+auditPending.size+"; "+(readError||auditSyncError||auditStorageWarning);
+        return {rows:rows.sort((a,b)=>a.Timestamp.localeCompare(b.Timestamp)),info};
     }
 
     function toggleLanguage() {
         currentLang = currentLang === 'zh' ? 'en' : 'zh';
         localStorage.setItem('wh_lang', currentLang);
-        applyLanguageUI();
+        applyLanguageUI();auditStatus();
         if (currentSelectedSheetName) parseLocalSheetData(currentSelectedSheetName);
     }
 
@@ -289,6 +454,10 @@
         document.getElementById('locIn').placeholder = t('locPlaceholder');
         document.getElementById('saveBtn').innerText = t('btnSave');
         document.getElementById('btnExport').innerText = t('btnExport');
+        const cin7Btn = document.getElementById('btnCin7');
+        cin7Btn.hidden = !/^https:\/\/script\.google\.com\/(?:macros|a\/macros\/[A-Za-z0-9.-]+)\/s\/[A-Za-z0-9_-]+\/exec$/.test(CIN7_MANAGER_URL);
+        cin7Btn.style.display = cin7Btn.hidden ? "none" : "";
+        cin7Btn.innerText = currentLang === "zh" ? "UPLOAD TO CIN7 · 管理端" : "UPLOAD TO CIN7 · Managers only";
 
         document.getElementById('thSKU').innerText = t('thSKU');
         document.getElementById('thLoc').innerText = t('thLoc');
@@ -318,13 +487,16 @@
         if (op) document.getElementById('opName').value = op;
         if (cachedLocsText) { buildLocationsEngine(cachedLocsText, true); }
         if (localLogs) {
-            try { auditLogPool = JSON.parse(localLogs); } catch(e) { auditLogPool = []; }
+            auditLogPool = auditCachedRows();
         }
         
         fetchCloudMasterDualChannels();
         fetchCloudLocations();
         fetchAllContainerSheetsOnce();
         
+        auditLoadPending();
+        auditStatus();
+        if(auditPending.size)auditSchedule();
         syncNetworkPool();
         setInterval(syncNetworkPool, 5000); 
         
@@ -475,7 +647,7 @@
         if (response && response.pool !== undefined) {
             rawNetworkPool = response.pool;
             if (Array.isArray(response.logs)) {
-                mergeAuditLogs(response.logs);
+                auditAcceptCloud(response.logs);
             }
         } else if (Array.isArray(response)) {
             rawNetworkPool = response;
@@ -493,7 +665,7 @@
             if (!d || !d.Date) return false;
             let cloudDateDigits = String(d.Date).replace(/\D/g, "");
             return cloudDateDigits === currentFilterDateDigits;
-        });
+        }).map(d => ({...d, _savedSKU: d.SKU, _savedName: d.Name}));
 
         refreshHistoricalDataNames();
         
@@ -594,14 +766,32 @@
         }});
     }
 
+// Preserve the identity captured when the warehouse scanned the item.
+// Only an unresolved short code may be completed from today's master.
+function pwSavedScanIdentity(origin, savedSku, savedName, master) {
+  const norm=x=>String(x==null?"":x).trim(),raw=norm(origin).toUpperCase(),
+    saved=norm(savedSku).toUpperCase(),m=master[raw];
+  const sameIdentity=x=>x===raw||(!raw.includes("~")&&x.includes("~")&&x.split("~").pop().trim()===raw);
+  // Do not silently repair a stored full SKU with a different identity.
+  if(saved&&(saved!==raw||!/^\d{4,5}$/.test(raw))){
+    return {SKU:saved,Name:norm(savedName)||(m&&m.b===saved?m.c:"N/A"),valid:!!raw&&sameIdentity(saved)};
+  }
+  const resolved=m?norm(m.b).toUpperCase():raw;
+  return {SKU:resolved,Name:m?m.c:(norm(savedName)||"N/A"),valid:!!raw&&sameIdentity(resolved)};
+}
+
     function refreshHistoricalDataNames() {
         if (!data || data.length === 0) return;
-        data.forEach(d => { 
-            let k = d._originSKU; 
-            if (dbMaster[k]) { 
-                d.Name = dbMaster[k].c; 
-                d.SKU = dbMaster[k].b; 
-            } 
+        data.forEach(d => {
+            // Keep rawCloud records untouched and preserve the initially saved identity
+            // through repeated asynchronous master refreshes and local optimistic scans.
+            if (!Object.prototype.hasOwnProperty.call(d, "_savedSKU")) {
+                d._savedSKU = d.SKU;
+                d._savedName = d.Name;
+            }
+            const identity=pwSavedScanIdentity(d._originSKU,d._savedSKU,d._savedName,dbMaster);
+            d.SKU=identity.SKU;
+            d.Name=identity.Name;
         });
     }
 
@@ -793,8 +983,9 @@
             temporaryLocalBatch.push({ id: rowUniqueId, _originSKU: item.sku, SKU: finalLongSku, Name: finalGoodsName, Quantity: item.qty, Location: finalCorrectLocation, FullLocation: "Patiki Warehouse: " + finalCorrectLocation, Date: todayRealDateStr, Operator: op });
             
             const isExtItem = unlistedSkus.includes(item.sku);
-            const actionName = isExtItem ? "EXT_SCAN" : "BATCH_SCAN";
-            recordLogAction(actionName, `${isExtItem ? '[EXT] ' : ''}Scanned SKU: ${item.sku}, Qty: ${item.qty}, Loc: ${finalCorrectLocation}`);
+            const isIssue = String(finalCorrectLocation).trim().toUpperCase()==="$RECEIVING ISSUES";
+            const actionName = isIssue ? "RECEIVING_ISSUES_ADD" : (isExtItem ? "EXT_SCAN" : "BATCH_SCAN");
+            recordLogAction(actionName, `${isExtItem ? '[EXT] ' : ''}Scanned SKU: ${item.sku}, Full SKU: ${finalLongSku}, Qty: ${item.qty}, Loc: ${finalCorrectLocation}, RowID: ${rowUniqueId}`);
         });
 
         if (overQuotaSkus.length > 0) {
@@ -830,7 +1021,8 @@
             }
 
             let op = document.getElementById('opName').value.trim() || "Unknown Operator";
-            recordLogAction("UPDATE_QTY", `Operator [${op}] updated Loc [${targetRow.Location}] SKU: [${targetRow._originSKU}], Qty: [${oldQty}] -> [${n}]`);
+            const before=Number(targetRow.Quantity),actionName=n>before?"QTY_INCREASE":n<before?"QTY_DECREASE":"UPDATE_QTY";
+            if(n!==before)recordLogAction(actionName, `Loc: ${targetRow.Location}, SKU: ${targetRow._originSKU}, Full SKU: ${targetRow.SKU}, Qty: ${before} -> ${n}, Delta: ${n-before}, RowID: ${rowId}`);
             
             targetRow.Quantity = n; render(); 
             sendJsonpAction({ action: "updateQty", id: rowId, quantity: n });
@@ -848,7 +1040,7 @@
         }
 
         let op = document.getElementById('opName').value.trim() || "Unknown Operator";
-        recordLogAction("DELETE_ROW", `Operator [${op}] deleted row -> Loc: [${targetRow.Location}], SKU: [${targetRow._originSKU}], Qty: [${targetRow.Quantity}]`);
+        recordLogAction("DELETE_ROW", `Loc: ${targetRow.Location}, SKU: ${targetRow._originSKU}, Full SKU: ${targetRow.SKU}, Qty: ${targetRow.Quantity} -> 0, RowID: ${rowId}`);
         
         data = data.filter(x => x.id !== rowId); render(); 
         sendJsonpAction({ action: "delete", id: rowId });
@@ -867,21 +1059,14 @@
         }
     }
 
-    function buildLogTxtContent() {
-        const op = document.getElementById('opName').value.trim() || "User";
-        let txtLines = [];
-        if (auditLogPool && auditLogPool.length > 0) {
-            auditLogPool.forEach(log => {
-                if (typeof log === 'object') {
-                    txtLines.push(`[${log.Timestamp || ''}] [${log.Operator || op}] [Cabinet: ${log.Cabinet || ''}] [Action: ${log.Action || ''}] - ${log.Detail || ''}`);
-                } else {
-                    txtLines.push(`[${new Date().toLocaleString()}] [${op}] ${log}`);
-                }
-            });
-        } else {
-            txtLines.push(`[${new Date().toLocaleString()}] [${op}] No operation modifications recorded in this session.`);
-        }
-        return txtLines.join("\r\n");
+    function buildLogTxtContent(report) {
+        const lines=["PUTAWAY GLOBAL AUDIT LOG",report.info,"All cabinets / all dates / all synced devices.",
+            "USER_ACTION records confirmed user interactions, not proof that the data mutation succeeded.",
+            "LEGACY_RECOVERED_UNVERIFIED records are recovered from a device cache; check historical action outcome if needed.",
+            "Other offline devices may still have unsubmitted local events.",""];
+        for(const log of report.rows)lines.push(`[${log.Timestamp}] [${log.Operator}] [Cabinet: ${log.Cabinet}] [Action: ${log.Action}] [Device: ${log.Device||"legacy"}] [Source: ${log.Source}] - ${log.Detail}`);
+        if(!report.rows.length)lines.push("No audit records returned.");
+        return lines.join("\r\n");
     }
 
     function formatCsvString(rowsArray) {
@@ -889,7 +1074,13 @@
     }
 
     async function exportCsv() {
+        if(auditExporting)return;
+        auditExporting=true;
+        const exportBtn=document.getElementById("btnExport");exportBtn.disabled=true;
+        const initialScope=JSON.stringify([currentSelectedSheetName,currentFilterDateDigits,localStorage.getItem("wh_screen_clear_timestamp")]);
         try {
+            const auditReport=await prepareAuditExport();
+            if(initialScope!==JSON.stringify([currentSelectedSheetName,currentFilterDateDigits,localStorage.getItem("wh_screen_clear_timestamp")]))throw Error("Receiving scope changed during log sync; export again.");
             const op = document.getElementById('opName').value.trim() || "User";
             
             if (typeof refreshHistoricalDataNames === 'function') {
@@ -905,6 +1096,44 @@
                 return;
             }
 
+            const {masterRows, poGroups, splitHeaders} = buildPutawayExportPayload(activeScopeData, dbDailyList, currentSelectedSheetName, op, currentFilterDateDigits);
+
+            const zip = new JSZip();
+            const dataFileName = getFormattedFileName();
+            const baseNameWithoutExt = dataFileName.replace(/\.csv$/i, "");
+            const logFileName = `${baseNameWithoutExt}_LOG.txt`;
+            const zipFileName = `${baseNameWithoutExt}.zip`;
+
+            zip.file(dataFileName, "\uFEFF" + formatCsvString(masterRows));
+
+            poGroups.forEach((group, poName) => {
+                let cleanPoCode = poName.replace(/-/g, "").replace(/[\\/:*?"<>|]/g, "_");
+                let totalQtyFormatted = Number.isInteger(group.totalQty) ? group.totalQty : Number(group.totalQty.toFixed(4));
+                let poFileName = `${cleanPoCode}-${totalQtyFormatted}.csv`;
+                let poCsvRows = [splitHeaders, ...group.rows];
+                zip.file(poFileName, "\uFEFF" + formatCsvString(poCsvRows));
+            });
+
+            zip.file(logFileName, "\uFEFF" + buildLogTxtContent(auditReport));
+
+            const zipBlob = await zip.generateAsync({ type: "blob" });
+            const link = document.createElement("a");
+            link.href = URL.createObjectURL(zipBlob);
+            link.setAttribute("download", zipFileName);
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+            setTimeout(() => URL.revokeObjectURL(link.href), 2000);
+
+        } catch (err) {
+            console.error("Export error caught:", err);
+            alert("❌ 导出失败: " + err.message);
+        } finally {
+            auditExporting=false;exportBtn.disabled=false;
+        }
+    }
+// Shared allocation engine from Warehouse v29.46; original CSV fields & grouping preserved.
+function buildPutawayExportPayload(activeScopeData, dbDailyList, currentSelectedSheetName, op, currentFilterDateDigits) {
             const headers = [
                 'PO', 'SKU', 'Name', 'BatchSerialNumber', 'SupplierSKU',
                 'ExpiryDate_YYYYMMDD', 'Quantity', 'Location', 'DateReceived_YYYYMMDD', 
@@ -916,7 +1145,7 @@
             let poQuotaPool = {};
             let defaultFallbackPo = "N/A";
 
-            if (typeof dbDailyList !== 'undefined' && Array.isArray(dbDailyList)) {
+            if (Array.isArray(dbDailyList)) {
                 dbDailyList.forEach(item => {
                     let skuKey = item.sku;
                     if (item.po && String(item.po).trim() !== "") {
@@ -946,7 +1175,7 @@
                 let goodsName = row.Name || "N/A";
                 let fullLocation = row.FullLocation ? row.FullLocation : ("Patiki Warehouse: " + (row.Location || ""));
                 let rowOperator = row.Operator || op;
-                let rowDate = row.Date || (typeof currentFilterDateDigits !== 'undefined' ? currentFilterDateDigits : getFormattedDateStr());
+                let rowDate = row.Date || currentFilterDateDigits;
                 let rowOriginalPo = row.PO || defaultFallbackPo;
 
                 let poList = poQuotaPool[skuKey];
@@ -1056,38 +1285,58 @@
                 }
             });
 
-            const zip = new JSZip();
-            const dataFileName = getFormattedFileName();
-            const baseNameWithoutExt = dataFileName.replace(/\.csv$/i, "");
-            const logFileName = `${baseNameWithoutExt}_LOG.txt`;
-            const zipFileName = `${baseNameWithoutExt}.zip`;
+    return {masterRows, poGroups, splitHeaders};
+}
+// Canonical upload fingerprint: exclude descriptive names/operators, include every quantity,
+// destination, date, note, selected cabinet, scan cutoff and ordered PO quotas.
+function pwFingerprintText(container, date, since, daily, masterRows) {
+    const norm = x => String(x == null ? "" : x).trim();
+    const rows = masterRows.slice(1).map(r => JSON.stringify([
+        norm(r[0]).toUpperCase(), norm(r[1]).toUpperCase(),norm(r[3]),norm(r[4]),norm(r[5]),
+        Number(r[6]),norm(r[7]),norm(r[8]).replace(/\D/g,""),norm(r[9]).toUpperCase(),norm(r[10]).toUpperCase()
+    ])).sort();
+    const plan = daily.map(r=>[norm(r.po).toUpperCase(),norm(r.sku).toUpperCase(),Number(r.plan)]);
+    return JSON.stringify([container,date,Number(since),plan,rows]);
+}
 
-            zip.file(dataFileName, "\uFEFF" + formatCsvString(masterRows));
-
-            poGroups.forEach((group, poName) => {
-                let cleanPoCode = poName.replace(/-/g, "").replace(/[\\/:*?"<>|]/g, "_");
-                let totalQtyFormatted = Number.isInteger(group.totalQty) ? group.totalQty : Number(group.totalQty.toFixed(4));
-                let poFileName = `${cleanPoCode}-${totalQtyFormatted}.csv`;
-                let poCsvRows = [splitHeaders, ...group.rows];
-                zip.file(poFileName, "\uFEFF" + formatCsvString(poCsvRows));
-            });
-
-            zip.file(logFileName, "\uFEFF" + buildLogTxtContent());
-
-            const zipBlob = await zip.generateAsync({ type: "blob" });
-            const link = document.createElement("a");
-            link.href = URL.createObjectURL(zipBlob);
-            link.setAttribute("download", zipFileName);
-            document.body.appendChild(link);
-            link.click();
-            document.body.removeChild(link);
-            setTimeout(() => URL.revokeObjectURL(link.href), 2000);
-
-        } catch (err) {
-            console.error("Export error caught:", err);
-            alert("❌ 导出失败: " + err.message);
-        }
+    async function openCin7Manager() {
+        const btn = document.getElementById("btnCin7");
+        let popup = null;
+        try {
+            if (!/^https:\/\/script\.google\.com\/(?:macros|a\/macros\/[A-Za-z0-9.-]+)\/s\/[A-Za-z0-9_-]+\/exec$/.test(CIN7_MANAGER_URL))
+                throw Error("CIN7 manager URL is not configured.");
+            if (!dailyActive || !currentSelectedSheetName || !dbDailyList.length) throw Error("请先选择有效柜号 / Select a container.");
+            if (!/^[A-Z][A-Z0-9-]{2,39}$/.test(currentSelectedSheetName)) throw Error("Invalid container name.");
+            if (!/^\d{8}$/.test(currentFilterDateDigits)) throw Error("Invalid receipt date.");
+            if ([1,2,3,4,5,6].some(i=>document.getElementById("s"+i).value.trim() || document.getElementById("q"+i).value.trim()))
+                throw Error("请先保存或清除尚未提交的录入 / Save or clear pending inputs.");
+            refreshHistoricalDataNames();
+            const rows = getFilteredActiveData();
+            if (!rows.length) throw Error("No active receiving data.");
+            const since = Number(localStorage.getItem("wh_screen_clear_timestamp") || "0");
+            const date = currentFilterDateDigits.slice(0,4)+"-"+currentFilterDateDigits.slice(4,6)+"-"+currentFilterDateDigits.slice(6,8);
+            const container = currentSelectedSheetName;
+            const {masterRows} = buildPutawayExportPayload(rows,dbDailyList,container,document.getElementById("opName").value.trim()||"User",currentFilterDateDigits);
+            const raw = pwFingerprintText(container,date,since,dbDailyList,masterRows);
+            if(!window.crypto || !crypto.subtle) throw Error("HTTPS is required for the CIN7 manager.");
+            // Open during the click, prevent the privileged window accessing this page.
+            popup = window.open("about:blank", "_blank");
+            if(!popup) throw Error("Please allow pop-ups for this page.");
+            popup.opener = null;
+            btn.disabled = true;
+            const hash = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(raw))),b=>b.toString(16).padStart(2,"0")).join("");
+            const url = new URL(CIN7_MANAGER_URL);
+            url.searchParams.set("container",container);
+            url.searchParams.set("date",date);
+            url.searchParams.set("since",String(since));
+            url.searchParams.set("fingerprint",hash);
+            popup.location.replace(url.href);
+        } catch(e) {
+            if(popup && !popup.closed) popup.close();
+            alert(e.message);
+        } finally { btn.disabled = false; }
     }
+
 </script>
 </body>
 </html>
