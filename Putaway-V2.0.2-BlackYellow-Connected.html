@@ -1,0 +1,1202 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Warehouse Putaway V2.0</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+    <style>
+        :root { --primary: #1890ff; --success: #52c41a; --danger: #ff4d4f; --extra: #b37feb; --bg: #f5f7fa; }
+        * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+        body { font-family: -apple-system, Roboto, Helvetica, Arial, sans-serif; margin: 0; background: var(--bg); min-height: 100vh; overflow-x: hidden; position: relative; }
+        
+        .main-wrapper { display: flex; flex-direction: column; padding: 8px; gap: 8px; }
+        .panel-right { order: 1; width: 100%; } 
+        .panel-left { order: 2; width: 100%; display: flex; flex-direction: column; }
+        
+        @media (min-width: 900px) { 
+            .main-wrapper { flex-direction: row; height: 100vh; overflow: hidden; }
+            .panel-right { flex: 4; height: 100%; overflow-y: auto; }
+            .panel-left { flex: 6; height: 100%; }
+        }
+        .card { background: white; border-radius: 12px; padding: 12px; border: 1px solid #e8e8e8; box-shadow: 0 2px 8px rgba(0,0,0,0.05); margin-bottom: 8px; }
+        input, select { height: 44px; padding: 10px; border: 1px solid #d9d9d9; border-radius: 8px; font-size: 16px; width: 100%; background: #fafafa; margin-bottom: 8px; }
+        .loc-input { height: 54px; font-size: 22px; border: 2px solid var(--primary); background: #fffbe6; color: #d46b08; }
+        .sku-row { display: grid; grid-template-columns: 3fr 1.2fr; gap: 8px; margin-bottom: 4px; }
+        
+        .select-daily-box {
+            height: 46px; font-size: 15px; font-weight: bold; color: #1890ff;
+            background: #e6f7ff; border: 2px solid #91d5ff; border-radius: 8px;
+            cursor: pointer; text-align: center; margin-bottom: 8px;
+        }
+
+        .btn { height: 54px; border: none; border-radius: 10px; font-weight: bold; cursor: pointer; font-size: 18px; width: 100%; }
+        .btn-save { background: var(--success); color: white; margin-top: 8px; }
+        .btn-save:disabled { background: #d9d9d9 !important; color: #8c8c8c !important; cursor: not-allowed; }
+        .btn-export { background: #444; color: white; height: 48px; font-size: 14px; flex-shrink: 0; margin-top: 10px; }
+        .btn-lang { background: #fa8c16; color: white; border: none; border-radius: 6px; padding: 4px 10px; font-weight: bold; cursor: pointer; font-size: 12px; }
+        
+        .table-wrap { flex: 1; overflow-y: auto; background: white; border-radius: 12px; border: 1px solid #e8e8e8; }
+        table { width: 100%; border-collapse: collapse; font-size: 12px; table-layout: fixed; }
+        th, td { padding: 8px 2px; border-bottom: 1px solid #f0f0f0; text-align: center; vertical-align: middle; }
+        .td-sku { word-break: break-all; white-space: normal; text-align: left; padding-left: 4px; font-weight: bold; font-size: 13px; }
+        .td-loc { font-size: 11px; color: #666; word-break: break-all; }
+        th { background: #fafafa; position: sticky; top: 0; z-index: 10; font-size: 10px; color: #555; }
+        
+        .row-over { background-color: #fff1f0 !important; color: #cf1322 !important; }
+        .row-under { background-color: #e6f7ff !important; color: #096dd9 !important; }
+        .row-extra { background-color: #f9f0ff !important; color: #531dab !important; }
+        .status-pending { color: #aaaaaa !important; } 
+        .status-active { color: #222222 !important; }   
+        .edit-input { width: 100%; padding: 4px; border: 1px solid var(--primary); border-radius: 4px; text-align: center; font-size: 13px; background: transparent; }
+        .del-btn { background: #ff7875; color: white; border: none; border-radius: 4px; padding: 4px 8px; font-weight: bold; cursor: pointer; }
+        .cloud-banner { padding: 6px; border-radius: 8px; font-size: 11px; text-align: center; margin-bottom: 4px; font-weight: bold; }
+        .cb-sku { background: #e6f7ff; border: 1px solid #91d5ff; color: #0050b3; }
+        .cb-loc { background: #feffe6; border: 1px solid #fffb8f; color: #614700; }
+        .cb-sync { background: #f6ffed; border: 1px solid #b7eb8f; color: #52c41a; }
+        .cb-daily { background: #f9f0ff; border: 1px solid #d3ade6; color: #531dab; }
+        .ver-tag { font-size: 10px; color: #8c8c8c; text-align: right; margin-bottom: 2px; }
+        .btn-cin7 { background: #087e76; color: white; height: 48px; font-size: 14px; flex-shrink: 0; margin-top: 6px; }
+        .btn-cin7:disabled { background: #9ba8a8; cursor: not-allowed; }
+    
+        /* Urban Sales warehouse apps · StockCheck palette */
+        :root { color-scheme: light; --primary: #C8AF52; --brand-black: #252522; --brand-yellow: #E3CF7E; --bg: #F7F7F4; }
+        body { color: var(--brand-black); background: var(--bg); }
+        .panel-right > div:first-child { background: var(--brand-black); border-radius: 8px; border-bottom: 3px solid var(--brand-yellow); padding: 8px 10px; }
+        .ver-tag { color: var(--brand-yellow); font-weight: 700; font-size: 12px; }
+        .card, .table-wrap { border-color: #deded6; box-shadow: 0 2px 8px rgba(37,37,34,.04); }
+        input, select { color: var(--brand-black); border-color: #d0d0c7; background: #fff; }
+        input:focus-visible, select:focus-visible, button:focus-visible { outline: 2px solid #9a7b20; outline-offset: 2px; }
+        .loc-input { border-color: var(--primary); background: #fff9e6; color: #252522; }
+        .select-daily-box { color: var(--brand-black); background: #f8f4e1; border-color: var(--primary); }
+        .btn-save { background: var(--brand-yellow); color: var(--brand-black); border: 1px solid var(--primary); }
+        .btn-save:not(:disabled):hover { background: #d8bf66; }
+        .btn-lang { background: var(--brand-yellow); color: var(--brand-black); }
+        .btn-export { background: var(--brand-black); color: #fff; }
+        .btn-export:hover { background: #3f3f38; }
+        .btn-cin7 { background: var(--brand-yellow); color: var(--brand-black); border: 1px solid var(--primary); }
+        .btn-cin7:not(:disabled):hover { background: #d8bf66; }
+        .btn-cin7:disabled { background: #e9e7dd; color: #8b887b; border-color: #dedbd1; }
+        #btnClearScreen, #btnRecoverBackup { color: var(--brand-black)!important; border-color: #b6a66d!important; background: #faf7ea!important; }
+        th { color: #f1e3a4; background: var(--brand-black); }
+        th, td { border-bottom-color: #e9e9e2; }
+        .td-loc { color: #626259; }
+        .edit-input { border-color: var(--primary); }
+        /* Row discrepancy and connectivity status colors intentionally retained. */
+
+</style>
+</head>
+<body onclick="unlockAudio()">
+
+<div class="main-wrapper">
+    <div class="panel-right">
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;">
+            <div class="ver-tag">Ver: Putaway V2.0.2</div>
+            <button class="btn-lang" onclick="toggleLanguage()" id="langToggleBtn">🌐 EN / 中文</button>
+        </div>
+
+        <div class="cloud-banner cb-sku" id="cloudStat">☁️ 联动双主库安全引擎正在连接...</div>
+        <div class="cloud-banner cb-loc" id="locCloudStat">☁️ 公司库位表 (A-U列) 正在连接...</div>
+        <div class="cloud-banner cb-daily" id="dailyCloudStat">☁️ 正在一次性拉取云端所有柜号 JSON...</div>
+        <div class="cloud-banner cb-sync" id="networkStat">📡 多端协同联网实时同步中...</div>
+
+        <div class="card">
+            <!-- 柜号选择 -->
+            <select id="sheetContainerSelector" class="select-daily-box" onchange="onContainerSheetChange(this.value)">
+                <option value="" id="optLoading">🚢 正在一键加载云端全量柜号...</option>
+            </select>
+
+            <div style="display: flex; justify-content: space-between; margin-top: 4px;">
+                <button onclick="clearScreenPureHistory()" id="btnClearScreen" style="font-size:10px; color:#1890ff; border:1px solid #1890ff; border-radius:4px; background:none; padding:5px; font-weight:bold;">[CLEAR SCREEN] (清空屏幕历史)</button>
+                <button onclick="recoverBackup()" id="btnRecoverBackup" style="font-size:10px; color:blue; border:1px solid blue; border-radius:4px; background:none; padding:5px; font-weight:bold;">[RECOVER BACKUP]</button>
+            </div>
+        </div>
+
+        <div class="card">
+            <input type="text" id="opName" placeholder="Operator Name (开工必填)" onchange="saveLocalNameOnly()" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
+            <div id="batchContainer">
+                <div class="sku-row"><input type="text" id="s1" placeholder="SKU 1" inputmode="decimal" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"><input type="tel" id="q1" placeholder="Qty" autocomplete="off"></div>
+                <div class="sku-row"><input type="text" id="s2" placeholder="SKU 2" inputmode="decimal" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"><input type="tel" id="q2" placeholder="Qty" autocomplete="off"></div>
+                <div class="sku-row"><input type="text" id="s3" placeholder="SKU 3" inputmode="decimal" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"><input type="tel" id="q3" placeholder="Qty" autocomplete="off"></div>
+                <div class="sku-row"><input type="text" id="s4" placeholder="SKU 4" inputmode="decimal" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"><input type="tel" id="q4" placeholder="Qty" autocomplete="off"></div>
+                <div class="sku-row"><input type="text" id="s5" placeholder="SKU 5" inputmode="decimal" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"><input type="tel" id="q5" placeholder="Qty" autocomplete="off"></div>
+                <div class="sku-row"><input type="text" id="s6" placeholder="SKU 6" inputmode="decimal" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"><input type="tel" id="q6" placeholder="Qty" autocomplete="off"></div>
+            </div>
+            <input type="text" id="locIn" list="locList" class="loc-input" placeholder="SCAN LOCATION (LOC)" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
+            <datalist id="locList"></datalist>
+            <button class="btn btn-save" id="saveBtn" onclick="addBatch()">SAVE ALL</button>
+        </div>
+    </div>
+
+    <div class="panel-left">
+        <div class="table-wrap">
+            <table id="mainTable">
+                <thead>
+                    <tr>
+                        <th style="width: 30%;" id="thSKU">SKU</th>
+                        <th style="width: 25%;" id="thLoc">Location</th>
+                        <th style="width: 18%;" id="thQty">Qty</th>
+                        <th style="width: 15%;" id="thStatus">STATUS</th>
+                        <th style="width: 12%;" id="thDel">DEL</th>
+                    </tr>
+                </thead>
+                <tbody></tbody>
+            </table>
+        </div>
+        <button class="btn btn-export" id="btnExport" onclick="exportCsv()">EXPORT DATA CSV</button>
+        <button class="btn btn-cin7" id="btnCin7" onclick="openCin7Manager()" hidden>UPLOAD TO CIN7 · 管理端</button>
+    </div>
+</div>
+
+<script>
+    // Paste the new manager Web App /exec URL here after deployment.
+    const CIN7_MANAGER_URL = "https://script.google.com/a/macros/urbansales.co.nz/s/AKfycbyPpMzDDMdpQHMdBl_IIBybp5j24WsHCGSVPeRRtVAZNTT4LbrJ61tM5C8HWZyCuxncPw/exec";
+    const FILE1_URL = "https://docs.google.com/spreadsheets/d/e/2PACX-1vR8x1PYnDYTCIvzG5qoq_syoxgAJ4m6FGoMJb6W9bEQ-HwUVCiJV7PGkR8o80qT7r6I_GkL4cgWguvw/pub?gid=1763823264&single=true&output=csv";
+    const FILE2_URL = "https://docs.google.com/spreadsheets/d/e/2PACX-1vQBh1fAm0-5pIJyHCRVDTt_n3vYILct87elf6_dJ9KvtZ126d-LYsgVkEaGKaZmti9lvFByG5LIc1dR/pub?gid=326617304&single=true&output=csv";
+    const FIXED_LOC_CLOUD_URL = "https://docs.google.com/spreadsheets/d/e/2PACX-1vStLtLccpDSfrf_yU_T9WrNcZufN29BqkDsVS2r9ql1INK_61uA8UetkiW4DZ4_dv63o-DHzFz0tOAq/pub?gid=1276542862&single=true&output=csv";
+    
+    const BATCH_WEB_API_URL = "https://script.google.com/macros/s/AKfycbyQT2pvRXzyy02dYzvBEITy4AIJA_TTv130JkIvzQIl-FI6e1lJNOrme4wRqxJFTBmvOA/exec";
+    const APP_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbyuwspiWzxRItdBNEh4rXkmUnY0W914I0CApzWAYNO0GtHWaOYovGAh96usIlr43sC5rA/exec";
+
+    let auditLogPool = [];
+    let dbMaster = {}, dbDailyList = [], setLoc = new Set(), dbLocMap = {}, data = [], rawNetworkPool = [];
+    let dailyActive = false, audioCtx = null;
+    let isUserTyping = false;
+    let currentSelectedSheetName = "";
+    let currentLang = localStorage.getItem('wh_lang') || 'zh';
+    let currentFilterDateDigits = getFormattedDateStr();
+
+    let globalAllCabinetsStore = {};
+    let lastSubmitTime = 0;
+
+    const i18n = {
+        zh: {
+            cloudConnecting: "☁️ 联动双主库安全引擎正在连接...",
+            cloudSuccess: "⚡ 双通道 SKU 动态活字典挂载完成！",
+            cloudError: "❌ 联合 SKU 库同步失败",
+            locConnecting: "☁️ 公司库位表 (A-U列) 正在连接...",
+            locSuccess: "⚡ 公司库位表 (A-U列) 同步成功！(已刷新: {count} 个)",
+            locCache: "📦 本地内置库位就绪 (已锁死: {count} 个库位联想)",
+            locError: "⚠️ 库位离线中",
+            dailyFetching: "🚀 正在一次性提取全量柜号 JSON 数据包...",
+            dailySuccess: "⚡ 动态柜号库秒级装载完成 (已打包载入 {count} 个柜号)",
+            dailyNoTabs: "⚠️ 未获取到柜号标签页",
+            dailyError: "❌ 提取云端柜号 JSON 失败，请检查网络或部署状态",
+            dailyLoaded: "⚡ 柜号 [{sheet}] 挂载成功 (精准载入 {count} 项计划项)",
+            dailyNoData: "⚠️ 未选择柜号或柜号内无有效比对数据",
+            syncOnline: "📡 多端协同联网实时同步中 (当前视图 [{date}]: {count} 条 | 云端大总账: {total} 条)",
+            optLoading: "🚢 正在一键加载云端全量柜号...",
+            optContainer: "📦 柜号 / 工作表: [ {name} ]",
+            clearScreen: "[CLEAR SCREEN] (清空屏幕历史)",
+            recoverBackup: "[RECOVER BACKUP]",
+            opPlaceholder: "Operator Name (开工必填)",
+            locPlaceholder: "SCAN LOCATION (LOC)",
+            btnSave: "SAVE ALL",
+            btnSaving: "SAVING...",
+            btnExport: "EXPORT DATA CSV",
+            thSKU: "SKU",
+            thLoc: "Location",
+            thQty: "Qty",
+            thStatus: "STATUS",
+            thDel: "DEL",
+            clearConfirm: "💡 屏幕历史清空确认：\n这会清空当前显示的视图。云端大总账 100% 安全受保护。确定执行吗？",
+            clearDone: "✨ 屏幕视图已重置，无缝开始！",
+            recoverConfirm: "🔄 确认要同步调取云端备份流水吗？",
+            recoverDone: "✨ 指定日期的全网多设备协同数据已成功拉回恢复！",
+            opAlert: "⚠️ 拒绝提交！请先在上方输入您的 Operator Name (操作员姓名)。",
+            locInvalid: "库位无效！[{loc}] 不是合法的云端内置库位。",
+            qtyConfirm: "⚠️ 安全确认：\n您确定要将 SKU [{sku}] 的盘点数量从 [{oldQty}] 变更至 [{newQty}] 吗？",
+            delConfirm: "🚨 彻底删除警报！\n您确定要在云端数据库彻底删除库位 [{loc}] 下的 SKU [{sku}]（数量:{qty}）吗？"
+        },
+        en: {
+            cloudConnecting: "☁️ Connecting Dual SKU Master Engine...",
+            cloudSuccess: "⚡ Dual SKU Master Dictionary Loaded!",
+            cloudError: "❌ Dual SKU Sync Failed",
+            locConnecting: "☁️ Connecting Location Table (Col A-U)...",
+            locSuccess: "⚡ Location Table Synced! ({count} locations)",
+            locCache: "📦 Local Location Cache Ready ({count} locations)",
+            locError: "⚠️ Location Table Offline",
+            dailyFetching: "🚀 Fetching All Container JSON Batch Data...",
+            dailySuccess: "⚡ Container DB Loaded in Seconds ({count} Containers)",
+            dailyNoTabs: "⚠️ No Container Sheets Found",
+            dailyError: "❌ Failed to Fetch Cloud Container JSON",
+            dailyLoaded: "⚡ Container [{sheet}] Mounted ({count} Items)",
+            dailyNoData: "⚠️ No Container Selected or No Valid Plan Data",
+            syncOnline: "📡 Multi-Device Live Synced (View [{date}]: {count} | Total: {total})",
+            optLoading: "🚢 Loading All Cloud Containers...",
+            optContainer: "📦 Container / Sheet: [ {name} ]",
+            clearScreen: "[CLEAR SCREEN]",
+            recoverBackup: "[RECOVER BACKUP]",
+            opPlaceholder: "Operator Name (Required)",
+            locPlaceholder: "SCAN LOCATION (LOC)",
+            btnSave: "SAVE ALL",
+            btnSaving: "SAVING...",
+            btnExport: "EXPORT DATA CSV",
+            thSKU: "SKU",
+            thLoc: "Location",
+            thQty: "Qty",
+            thStatus: "STATUS",
+            thDel: "DEL",
+            clearConfirm: "💡 Clear Screen Confirmation:\nThis clears the current screen view. Master log is safe. Proceed?",
+            clearDone: "✨ Screen reset! Ready for next.",
+            recoverConfirm: "🔄 Re-sync backup logs based on date?",
+            recoverDone: "✨ Backup data for selected date restored!",
+            opAlert: "⚠️ Submission Denied! Please enter Operator Name first.",
+            locInvalid: "Invalid Location! [{loc}] is not in system list.",
+            qtyConfirm: "⚠️ Security Check:\nChange SKU [{sku}] qty from [{oldQty}] to [{newQty}]?",
+            delConfirm: "🚨 Delete Warning!\nPERMANENTLY delete SKU [{sku}] (Qty:{qty}) at Location [{loc}]?"
+        }
+    };
+
+    function t(key, vars = {}) {
+        let str = (i18n[currentLang] && i18n[currentLang][key]) || i18n['zh'][key] || key;
+        for (let k in vars) { str = str.replace(`{${k}}`, vars[k]); }
+        return str;
+    }
+
+    function mergeAuditLogs(incomingLogs) {
+        if (!Array.isArray(incomingLogs) || incomingLogs.length === 0) return;
+        const seen = new Set(
+            auditLogPool.map(l => `${l.Timestamp || ''}||${l.Operator || ''}||${l.Cabinet || ''}||${l.Action || ''}||${l.Detail || ''}`)
+        );
+        incomingLogs.forEach(log => {
+            if (!log) return;
+            const normalized = typeof log === 'object' ? {
+                Timestamp: String(log.Timestamp || ''),
+                Operator: String(log.Operator || 'User'),
+                Cabinet: String(log.Cabinet || 'GLOBAL'),
+                Action: String(log.Action || ''),
+                Detail: String(log.Detail || '')
+            } : {
+                Timestamp: '',
+                Operator: 'User',
+                Cabinet: 'GLOBAL',
+                Action: 'SYNC_LOG',
+                Detail: String(log)
+            };
+            const sig = `${normalized.Timestamp}||${normalized.Operator}||${normalized.Cabinet}||${normalized.Action}||${normalized.Detail}`;
+            if (!seen.has(sig)) {
+                seen.add(sig);
+                auditLogPool.push(normalized);
+            }
+        });
+        auditLogPool.sort((a, b) => String(a.Timestamp || '').localeCompare(String(b.Timestamp || '')));
+        localStorage.setItem('wh_v828_audit_logs', JSON.stringify(auditLogPool));
+    }
+
+    function recordLogAction(actionType, detail, syncToCloud = true) {
+        const now = new Date();
+        const timeStr = `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}-${String(now.getDate()).padStart(2,'0')} ${now.toTimeString().split(' ')[0]}`;
+        const op = document.getElementById('opName').value.trim() || "User";
+        const cabinet = currentSelectedSheetName || "GLOBAL";
+        
+        const entry = {
+            "Timestamp": timeStr,
+            "Operator": op,
+            "Cabinet": cabinet,
+            "Action": actionType,
+            "Detail": detail
+        };
+
+        mergeAuditLogs([entry]);
+
+        if (syncToCloud) {
+            sendJsonpAction({ action: "insertLog", logData: JSON.stringify(entry) });
+        }
+    }
+
+    function toggleLanguage() {
+        currentLang = currentLang === 'zh' ? 'en' : 'zh';
+        localStorage.setItem('wh_lang', currentLang);
+        applyLanguageUI();
+        if (currentSelectedSheetName) parseLocalSheetData(currentSelectedSheetName);
+    }
+
+    function applyLanguageUI() {
+        document.getElementById('btnClearScreen').innerText = t('clearScreen');
+        document.getElementById('btnRecoverBackup').innerText = t('recoverBackup');
+        document.getElementById('opName').placeholder = t('opPlaceholder');
+        document.getElementById('locIn').placeholder = t('locPlaceholder');
+        document.getElementById('saveBtn').innerText = t('btnSave');
+        document.getElementById('btnExport').innerText = t('btnExport');
+        const cin7Btn = document.getElementById('btnCin7');
+        cin7Btn.hidden = !/^https:\/\/script\.google\.com\/(?:macros|a\/macros\/[A-Za-z0-9.-]+)\/s\/[A-Za-z0-9_-]+\/exec$/.test(CIN7_MANAGER_URL);
+        cin7Btn.style.display = cin7Btn.hidden ? "none" : "";
+        cin7Btn.innerText = currentLang === "zh" ? "UPLOAD TO CIN7 · 管理端" : "UPLOAD TO CIN7 · Managers only";
+
+        document.getElementById('thSKU').innerText = t('thSKU');
+        document.getElementById('thLoc').innerText = t('thLoc');
+        document.getElementById('thQty').innerText = t('thQty');
+        document.getElementById('thStatus').innerText = t('thStatus');
+        document.getElementById('thDel').innerText = t('thDel');
+
+        document.getElementById('langToggleBtn').innerText = currentLang === 'zh' ? '🌐 English' : '🌐 中文';
+    }
+
+    function unlockAudio() {
+        if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        if (audioCtx.state === 'suspended') audioCtx.resume();
+    }
+
+    function getFormattedDateStr(dateObj = new Date()) {
+        return `${dateObj.getFullYear()}${String(dateObj.getMonth()+1).padStart(2,'0')}${String(dateObj.getDate()).padStart(2,'0')}`;
+    }
+
+    function getFormattedISOStr(dateObj = new Date()) {
+        return `${dateObj.getFullYear()}-${String(dateObj.getMonth()+1).padStart(2,'0')}-${String(dateObj.getDate()).padStart(2,'0')}`;
+    }
+
+    window.onload = () => {
+        applyLanguageUI();
+        const op = localStorage.getItem('wh_v820_op'), cachedLocsText = localStorage.getItem('wh_v825_cached_locs'), localLogs = localStorage.getItem('wh_v828_audit_logs');
+        if (op) document.getElementById('opName').value = op;
+        if (cachedLocsText) { buildLocationsEngine(cachedLocsText, true); }
+        if (localLogs) {
+            try { auditLogPool = JSON.parse(localLogs); } catch(e) { auditLogPool = []; }
+        }
+        
+        fetchCloudMasterDualChannels();
+        fetchCloudLocations();
+        fetchAllContainerSheetsOnce();
+        
+        syncNetworkPool();
+        setInterval(syncNetworkPool, 5000); 
+        
+        setupFocusAndEnterListeners();
+    };
+
+    function setupFocusAndEnterListeners() {
+        const inputs = document.querySelectorAll('input');
+        inputs.forEach(input => {
+            input.addEventListener('focus', () => { 
+                isUserTyping = true; 
+                input.select(); 
+            });
+            input.addEventListener('blur', () => { 
+                setTimeout(() => {
+                    const activeElement = document.activeElement;
+                    if (!activeElement || activeElement.tagName !== 'INPUT') {
+                        isUserTyping = false;
+                    }
+                }, 300);
+            });
+        });
+
+        document.addEventListener('keydown', function (e) {
+            if (e.key === 'Enter') {
+                const inputsArr = Array.from(document.querySelectorAll('input:not([type="hidden"]):not([disabled])'));
+                const activeElement = document.activeElement;
+                const currentIndex = inputsArr.indexOf(activeElement);
+
+                if (currentIndex !== -1) {
+                    e.preventDefault();
+                    if (currentIndex < inputsArr.length - 1) {
+                        inputsArr[currentIndex + 1].focus();
+                        inputsArr[currentIndex + 1].select();
+                    } else {
+                        const saveBtn = document.getElementById('saveBtn');
+                        if (saveBtn) saveBtn.click();
+                    }
+                }
+            }
+        });
+    }
+
+    async function fetchAllContainerSheetsOnce() {
+        const banner = document.getElementById('dailyCloudStat');
+        banner.innerText = t('dailyFetching');
+
+        try {
+            const res = await fetch(BATCH_WEB_API_URL + "?t=" + Date.now());
+            const json = await res.json();
+
+            if (json.status === "success" && json.data) {
+                globalAllCabinetsStore = json.data;
+                const sheetNames = Object.keys(globalAllCabinetsStore);
+
+                if (sheetNames.length > 0) {
+                    updateContainerDropdownUI(sheetNames);
+                    banner.innerText = t('dailySuccess', { count: sheetNames.length });
+                    banner.style.background = "#f9f0ff"; banner.style.borderColor = "#d3ade6"; banner.style.color = "#531dab";
+                } else {
+                    banner.innerText = t('dailyNoTabs');
+                }
+            } else {
+                banner.innerText = t('dailyError');
+            }
+        } catch (err) {
+            console.error("Fetch batch error:", err);
+            banner.innerText = t('dailyError');
+        }
+    }
+
+    function updateContainerDropdownUI(sheetNames) {
+        const selector = document.getElementById('sheetContainerSelector');
+        let savedSelected = localStorage.getItem('wh_selected_container_sheet') || "";
+        
+        selector.innerHTML = "";
+        
+        let emptyOpt = document.createElement('option');
+        emptyOpt.value = "";
+        emptyOpt.innerText = "📦 -- 不指定柜号 (仅按日期汇总/多设备同步) --";
+        selector.appendChild(emptyOpt);
+
+        sheetNames.forEach(name => {
+            let opt = document.createElement('option');
+            opt.value = name;
+            opt.innerText = t('optContainer', { name: name });
+            selector.appendChild(opt);
+        });
+
+        selector.value = savedSelected;
+        currentSelectedSheetName = savedSelected;
+
+        parseLocalSheetData(currentSelectedSheetName);
+    }
+
+    function onContainerSheetChange(sheetName) {
+        currentSelectedSheetName = sheetName;
+        localStorage.setItem('wh_selected_container_sheet', sheetName);
+        
+        parseLocalSheetData(sheetName);
+        filterNetworkDataByCurrentDate();
+    }
+
+    function parseLocalSheetData(sheetName) {
+        const banner = document.getElementById('dailyCloudStat');
+        dbDailyList = [];
+        dailyActive = false;
+
+        if (!sheetName || sheetName.trim() === "") {
+            banner.innerText = t('dailyNoData');
+            render();
+            return;
+        }
+
+        const rawRows = globalAllCabinetsStore[sheetName];
+
+        if (rawRows && Array.isArray(rawRows)) {
+            for (let i = 1; i < rawRows.length; i++) {
+                let row = rawRows[i];
+                if (!row || row.length === 0) continue;
+
+                let poVal = row[0] ? String(row[0]).trim() : "";
+                let skuVal = row[1] ? String(row[1]).trim().toUpperCase() : "";
+                let planVal = row[2] ? parseFloat(row[2]) || 0 : 0;
+
+                if (skuVal) {
+                    dbDailyList.push({ po: poVal, sku: skuVal, plan: planVal, idx: i });
+                    dailyActive = true;
+                }
+            }
+            banner.innerText = t('dailyLoaded', { sheet: sheetName, count: dbDailyList.length });
+        } else {
+            banner.innerText = t('dailyNoData', { sheet: sheetName });
+        }
+        render();
+    }
+
+    function syncNetworkPool() {
+        var script = document.createElement("script");
+        script.src = APP_SCRIPT_URL + (APP_SCRIPT_URL.includes("?") ? "&" : "?") + "t=" + Date.now();
+        script.id = "jsonp_sync_script";
+        var oldScript = document.getElementById("jsonp_sync_script");
+        if(oldScript) oldScript.parentNode.removeChild(oldScript);
+        document.getElementsByTagName("head")[0].appendChild(script);
+    }
+
+    window.jsonpCallback = function(response) {
+        if (response && response.pool !== undefined) {
+            rawNetworkPool = response.pool;
+            if (Array.isArray(response.logs)) {
+                mergeAuditLogs(response.logs);
+            }
+        } else if (Array.isArray(response)) {
+            rawNetworkPool = response;
+        } else {
+            return;
+        }
+
+        filterNetworkDataByCurrentDate();
+    };
+
+    function filterNetworkDataByCurrentDate() {
+        const netBanner = document.getElementById('networkStat');
+        
+        data = rawNetworkPool.filter(d => {
+            if (!d || !d.Date) return false;
+            let cloudDateDigits = String(d.Date).replace(/\D/g, "");
+            return cloudDateDigits === currentFilterDateDigits;
+        }).map(d => ({...d, _savedSKU: d.SKU, _savedName: d.Name}));
+
+        refreshHistoricalDataNames();
+        
+        if (!isUserTyping) {
+            requestAnimationFrame(() => { render(); });
+        }
+        
+        netBanner.innerText = t('syncOnline', { date: currentFilterDateDigits, count: data.length, total: rawNetworkPool.length });
+        netBanner.style.background = "#f6ffed"; netBanner.style.borderColor = "#b7eb8f"; netBanner.style.color = "#52c41a";
+    }
+
+    function sendJsonpAction(params) {
+        var paramsStr = "";
+        for (var key in params) { paramsStr += "&" + key + "=" + encodeURIComponent(params[key]); }
+        var url = APP_SCRIPT_URL + (APP_SCRIPT_URL.includes("?") ? "" : "?") + paramsStr + "&t=" + Date.now();
+        var script = document.createElement("script"); script.src = url; script.id = "jsonp_action_script_" + Date.now() + "_" + Math.random().toString(36).substr(2, 4);
+        document.getElementsByTagName("head")[0].appendChild(script);
+        setTimeout(() => {
+            if (script && script.parentNode) script.parentNode.removeChild(script);
+        }, 10000);
+    }
+
+    function fetchCloudLocations() {
+        const banner = document.getElementById('locCloudStat');
+        banner.innerText = t('locConnecting');
+        fetch(FIXED_LOC_CLOUD_URL).then(res => res.text()).then(txt => {
+            if (txt && txt.trim().length > 10) { localStorage.setItem('wh_v825_cached_locs', txt); buildLocationsEngine(txt, false); }
+        }).catch(err => { banner.innerText = t('locError'); });
+    }
+
+    function buildLocationsEngine(text, isOfflineCache) {
+        setLoc.clear(); dbLocMap = {}; const dl = document.getElementById('locList'); dl.innerHTML = "";
+        let items = text.split(/[ \t]*[\n\r,;]+[ \t]*/); let validCount = 0;
+        const blackList = ["LOCATION", "库位", "SKU", "QUANTITY", "数量", "NAME", "名称", "表头", "A", "B", "C", "U"];
+        
+        const fragment = document.createDocumentFragment();
+        items.forEach(item => {
+            let rawV = item.trim(); let upperV = rawV.toUpperCase();
+            if (rawV && rawV.length >= 2 && !blackList.includes(upperV)) { 
+                if(!setLoc.has(upperV)) { 
+                    setLoc.add(upperV); dbLocMap[upperV] = rawV; 
+                    let o = document.createElement('option'); 
+                    o.setAttribute('value', rawV); 
+                    fragment.appendChild(o); 
+                    validCount++; 
+                }
+            }
+        });
+        dl.appendChild(fragment);
+
+        const banner = document.getElementById('locCloudStat');
+        if (isOfflineCache) { banner.innerText = t('locCache', { count: validCount }); } 
+        else { banner.innerText = t('locSuccess', { count: validCount }); banner.style.background = "#f6ffed"; banner.style.borderColor = "#b7eb8f"; banner.style.color = "#52c41a"; }
+    }
+
+    function fetchCloudMasterDualChannels() {
+        const banner = document.getElementById('cloudStat');
+        banner.innerText = t('cloudConnecting');
+        Promise.all([
+            fetch(FILE1_URL).then(res => res.text()),
+            fetch(FILE2_URL).then(res => res.text())
+        ]).then(([txt1, txt2]) => {
+            parseDualSKUMaster(txt1, txt2);
+            banner.innerText = t('cloudSuccess');
+            banner.style.background = "#f6ffed"; banner.style.borderColor = "#b7eb8f"; banner.style.color = "#52c41a";
+        }).catch(err => { banner.innerText = t('cloudError'); });
+    }
+
+    function parseDualSKUMaster(csv1, csv2) {
+        dbMaster = {};
+        Papa.parse(csv1, { complete: (res1) => {
+            res1.data.forEach((r, i) => {
+                if (i > 0 && r[3]) { 
+                    let fullSku = r[3].toString().trim().toUpperCase();
+                    let gName = r[12] ? r[12].toString().trim() : "N/A";
+                    dbMaster[fullSku] = { b: fullSku, c: gName };
+                    if (fullSku.includes('~')) { 
+                        let shortSku = fullSku.split('~').pop().trim();
+                        dbMaster[shortSku] = { b: fullSku, c: gName };
+                    }
+                }
+            });
+            Papa.parse(csv2, { complete: (res2) => {
+                res2.data.forEach((r, i) => {
+                    if (i > 0 && r[7]) { 
+                        let fullSku = r[7].toString().trim().toUpperCase();
+                        let gName = r[17] ? r[17].toString().trim() : "N/A";
+                        dbMaster[fullSku] = { b: fullSku, c: gName };
+                        if (fullSku.includes('~')) { 
+                            let shortSku = fullSku.split('~').pop().trim();
+                            dbMaster[shortSku] = { b: fullSku, c: gName };
+                        }
+                    }
+                });
+                refreshHistoricalDataNames();
+                if (!isUserTyping) render();
+            }});
+        }});
+    }
+
+// Preserve the identity captured when the warehouse scanned the item.
+// Only an unresolved short code may be completed from today's master.
+function pwSavedScanIdentity(origin, savedSku, savedName, master) {
+  const norm=x=>String(x==null?"":x).trim(),raw=norm(origin).toUpperCase(),
+    saved=norm(savedSku).toUpperCase(),m=master[raw];
+  const sameIdentity=x=>x===raw||(!raw.includes("~")&&x.includes("~")&&x.split("~").pop().trim()===raw);
+  // Do not silently repair a stored full SKU with a different identity.
+  if(saved&&(saved!==raw||!/^\d{4,5}$/.test(raw))){
+    return {SKU:saved,Name:norm(savedName)||(m&&m.b===saved?m.c:"N/A"),valid:!!raw&&sameIdentity(saved)};
+  }
+  const resolved=m?norm(m.b).toUpperCase():raw;
+  return {SKU:resolved,Name:m?m.c:(norm(savedName)||"N/A"),valid:!!raw&&sameIdentity(resolved)};
+}
+
+    function refreshHistoricalDataNames() {
+        if (!data || data.length === 0) return;
+        data.forEach(d => {
+            // Keep rawCloud records untouched and preserve the initially saved identity
+            // through repeated asynchronous master refreshes and local optimistic scans.
+            if (!Object.prototype.hasOwnProperty.call(d, "_savedSKU")) {
+                d._savedSKU = d.SKU;
+                d._savedName = d.Name;
+            }
+            const identity=pwSavedScanIdentity(d._originSKU,d._savedSKU,d._savedName,dbMaster);
+            d.SKU=identity.SKU;
+            d.Name=identity.Name;
+        });
+    }
+
+    function saveLocalNameOnly() { localStorage.setItem('wh_v820_op', document.getElementById('opName').value); }
+
+    function clearScreenPureHistory() {
+        if(confirm(t('clearConfirm'))) {
+            localStorage.setItem("wh_screen_clear_timestamp", Date.now().toString());
+            for(let i=1; i<=6; i++) { document.getElementById('s'+i).value = ""; document.getElementById('q'+i).value = ""; }
+            document.getElementById('locIn').value = "";
+            recordLogAction("CLEAR_SCREEN", "User cleared screen input history");
+            render();
+            alert(t('clearDone'));
+        }
+    }
+
+    function recoverBackup() {
+        const todayISO = getFormattedISOStr();
+        let inputDate = prompt("🔄 请输入需要恢复/调取数据的历史日期 (格式: YYYY-MM-DD):", todayISO);
+        
+        if (inputDate !== null && inputDate.trim() !== "") {
+            localStorage.setItem("wh_screen_clear_timestamp", "0");
+            currentFilterDateDigits = inputDate.replace(/\D/g, "");
+            
+            filterNetworkDataByCurrentDate();
+            
+            recordLogAction("RECOVER_BACKUP", `User restored backup for date: ${currentFilterDateDigits}`);
+            alert(t('recoverDone'));
+        }
+    }
+
+    function getFilteredActiveData() {
+        let filterTimeMark = Number(localStorage.getItem("wh_screen_clear_timestamp") || "0");
+        return data.filter(d => {
+            if (d.id && d.id.startsWith("ts_")) {
+                let rowTs = parseInt(d.id.split("_")[1]) || 0;
+                return rowTs > filterTimeMark; 
+            }
+            return filterTimeMark === 0;
+        });
+    }
+
+    function render() {
+        const tbody = document.querySelector("#mainTable tbody");
+        
+        let realSkuTotals = {}; 
+        let filteredData = getFilteredActiveData();
+
+        filteredData.forEach(d => { realSkuTotals[d._originSKU] = (realSkuTotals[d._originSKU] || 0) + d.Quantity; });
+        let dailyTotals = {}; dbDailyList.forEach(d => dailyTotals[d.sku] = (dailyTotals[d.sku] || 0) + d.plan);
+        let allDisplayRows = []; let trackedDailyKeysWithInput = new Set();
+
+        filteredData.forEach(d => {
+            let k = d._originSKU; let totalPlanForThisSku = dailyTotals[k]; let skuTotalScanned = realSkuTotals[k] || 0;
+            let diffText = "OK"; let isException = false; let rowClass = "";
+            if (totalPlanForThisSku === undefined) { diffText = "EXT"; isException = true; rowClass = "row-extra"; } 
+            else {
+                trackedDailyKeysWithInput.add(k);
+                if (skuTotalScanned > totalPlanForThisSku) { diffText = "+" + (skuTotalScanned - totalPlanForThisSku); isException = true; rowClass = "row-over"; } 
+                else if (skuTotalScanned < totalPlanForThisSku) { diffText = (skuTotalScanned - totalPlanForThisSku).toString(); isException = true; rowClass = "row-under"; }
+            }
+            allDisplayRows.push({ id: d.id, _originSKU: k, displaySKU: d._originSKU, location: d.Location, quantity: d.Quantity, diffText: diffText, isException: isException, rowClass: rowClass, hasInput: true, orderWeight: 0 });
+        });
+
+        if (dailyActive) {
+            dbDailyList.forEach(d => {
+                if (trackedDailyKeysWithInput.has(d.sku)) return;
+                allDisplayRows.push({ id: "pending_" + d.idx, _originSKU: d.sku, displaySKU: d.sku, location: "—", quantity: 0, diffText: (-d.plan).toString(), isException: true, rowClass: "row-under", hasInput: false, orderWeight: d.idx });
+            });
+        }
+
+        allDisplayRows.sort((a, b) => { if (a.hasInput !== b.hasInput) return b.hasInput - a.hasInput; if (a.isException !== b.isException) return b.isException - a.isException; if (!a.hasInput) return a.orderWeight - b.orderWeight; return a.displaySKU.localeCompare(b.displaySKU); });
+        
+        const fragment = document.createDocumentFragment();
+        allDisplayRows.forEach(item => {
+            let tr = document.createElement('tr'); tr.className = item.rowClass; tr.classList.add(item.hasInput ? "status-active" : "status-pending");
+            let qtyCellHtml = item.hasInput ? `<input type="number" class="edit-input" value="${item.quantity}" onchange="updateNetworkRowQty('${item.id}', this.value, ${item.quantity})">` : `<span style="font-size:13px;">0</span> <span style="font-size:10px;color:#aaa;">(Plan:${item.diffText * -1})</span>`;
+            let delCellHtml = item.hasInput ? `<button class="del-btn" onclick="deleteNetworkRow(event, '${item.id}')">×</button>` : "—";
+            
+            tr.innerHTML = `<td class="td-sku">${item.displaySKU}</td><td class="td-loc">${item.location}</td><td>${qtyCellHtml}</td><td style="font-weight:bold; font-size:11px;">${item.diffText}</td><td>${delCellHtml}</td>`;
+            fragment.appendChild(tr);
+        });
+
+        tbody.innerHTML = "";
+        tbody.appendChild(fragment);
+    }
+
+    function addBatch() {
+        const now = Date.now();
+        if (now - lastSubmitTime < 1000) {
+            return;
+        }
+        lastSubmitTime = now;
+
+        const saveBtn = document.getElementById('saveBtn');
+        unlockAudio();
+
+        let inputLv = document.getElementById('locIn').value.trim(); 
+        let upperLv = inputLv.toUpperCase();
+        const op = document.getElementById('opName').value.trim();
+
+        if(!op) { 
+            alert(t('opAlert')); 
+            return; 
+        }
+        if(!inputLv) { 
+            return; 
+        }
+        if (setLoc.size > 0 && !setLoc.has(upperLv)) { 
+            alert(t('locInvalid', { loc: inputLv })); 
+            return; 
+        }
+
+        let finalCorrectLocation = dbLocMap[upperLv] ? dbLocMap[upperLv] : inputLv;
+        
+        let inputItems = [];
+        for(let i = 1; i <= 6; i++) {
+            let sv = document.getElementById('s'+i).value.trim().toUpperCase();
+            let qv = parseFloat(document.getElementById('q'+i).value);
+            if(sv && qv > 0) {
+                inputItems.push({ sku: sv, qty: qv });
+            }
+        }
+
+        if(inputItems.length === 0) return;
+
+        let unlistedSkus = [];
+        if (dailyActive) {
+            inputItems.forEach(item => {
+                let inDaily = dbDailyList.some(d => d.sku === item.sku);
+                if (!inDaily) {
+                    unlistedSkus.push(item.sku);
+                }
+            });
+
+            if (unlistedSkus.length > 0) {
+                let confirmExt = confirm(`⚠️ 【非计划内新SKU/额外件提示】\n检测到以下 SKU 不在当前柜号计划列表中：\n\n[ ${unlistedSkus.join(', ')} ]\n\n系统将自动作为 EXT 额外件录入。是否确认保存？`);
+                if (!confirmExt) {
+                    return; 
+                }
+            }
+        }
+
+        let overQuotaSkus = [];
+        if (dailyActive) {
+            let currentScannedTotals = {};
+            let activeScopeData = getFilteredActiveData();
+            activeScopeData.forEach(d => {
+                currentScannedTotals[d._originSKU] = (currentScannedTotals[d._originSKU] || 0) + d.Quantity;
+            });
+
+            let dailyPlanMap = {};
+            dbDailyList.forEach(d => {
+                dailyPlanMap[d.sku] = (dailyPlanMap[d.sku] || 0) + d.plan;
+            });
+
+            inputItems.forEach(item => {
+                let planTotal = dailyPlanMap[item.sku];
+                if (planTotal !== undefined) {
+                    let alreadyScanned = currentScannedTotals[item.sku] || 0;
+                    if ((alreadyScanned + item.qty) > planTotal) {
+                        overQuotaSkus.push(`SKU: ${item.sku} (计划总额: ${planTotal}, 已扫: ${alreadyScanned}, 本次输入: ${item.qty})`);
+                    }
+                }
+            });
+
+            if (overQuotaSkus.length > 0) {
+                let confirmOver = confirm(`⚠️ 【超配额数量警告】\n以下 SKU 的输入总量超过了柜号计划配额：\n\n${overQuotaSkus.join('\n')}\n\n确定要超量保存吗？`);
+                if (!confirmOver) {
+                    return; 
+                }
+            }
+        }
+
+        saveBtn.disabled = true;
+        saveBtn.innerText = t('btnSaving');
+
+        let batchRowsForGAS = [], temporaryLocalBatch = [];
+        const preciseIdTimestamp = Date.now();
+        const todayRealDateStr = getFormattedDateStr(); 
+
+        inputItems.forEach((item, idx) => {
+            let rowUniqueId = "ts_" + preciseIdTimestamp + "_" + (idx + 1) + "_" + Math.random().toString(36).substr(2, 4);
+            
+            let finalLongSku = dbMaster[item.sku] ? dbMaster[item.sku].b : item.sku; 
+            let finalGoodsName = dbMaster[item.sku] ? dbMaster[item.sku].c : "EXT-New SKU";
+
+            batchRowsForGAS.push([rowUniqueId, item.sku, finalLongSku, finalGoodsName, item.qty, finalCorrectLocation, "Patiki Warehouse: " + finalCorrectLocation, todayRealDateStr, op]);
+            temporaryLocalBatch.push({ id: rowUniqueId, _originSKU: item.sku, SKU: finalLongSku, Name: finalGoodsName, Quantity: item.qty, Location: finalCorrectLocation, FullLocation: "Patiki Warehouse: " + finalCorrectLocation, Date: todayRealDateStr, Operator: op });
+            
+            const isExtItem = unlistedSkus.includes(item.sku);
+            const actionName = isExtItem ? "EXT_SCAN" : "BATCH_SCAN";
+            recordLogAction(actionName, `${isExtItem ? '[EXT] ' : ''}Scanned SKU: ${item.sku}, Qty: ${item.qty}, Loc: ${finalCorrectLocation}`);
+        });
+
+        if (overQuotaSkus.length > 0) {
+            recordLogAction("OVER_QUOTA_SAVE", `Over-quota confirmed at Loc [${finalCorrectLocation}]: ${overQuotaSkus.join(' ; ')}`);
+        }
+
+        if (currentFilterDateDigits === todayRealDateStr) {
+            data = [...data, ...temporaryLocalBatch]; 
+            render();
+        }
+        
+        sendJsonpAction({ action: "insert", rowsData: JSON.stringify(batchRowsForGAS) });
+
+        for(let i=1; i<=6; i++) { document.getElementById('s'+i).value = ""; document.getElementById('q'+i).value = ""; }
+        document.getElementById('locIn').value = ""; 
+        document.getElementById('s1').focus(); 
+
+        setTimeout(() => {
+            saveBtn.disabled = false;
+            saveBtn.innerText = t('btnSave');
+        }, 1000);
+    }
+
+    function updateNetworkRowQty(rowId, newQtyStr, oldQty) {
+        let n = parseFloat(newQtyStr);
+        if (n >= 0) {
+            var targetRow = data.find(x => x.id === rowId);
+            if (!targetRow) return;
+
+            if (!confirm(t('qtyConfirm', { sku: targetRow._originSKU, oldQty: oldQty, newQty: n }))) {
+                render(); 
+                return;
+            }
+
+            let op = document.getElementById('opName').value.trim() || "Unknown Operator";
+            recordLogAction("UPDATE_QTY", `Operator [${op}] updated Loc [${targetRow.Location}] SKU: [${targetRow._originSKU}], Qty: [${oldQty}] -> [${n}]`);
+            
+            targetRow.Quantity = n; render(); 
+            sendJsonpAction({ action: "updateQty", id: rowId, quantity: n });
+        }
+    }
+
+    function deleteNetworkRow(e, rowId) {
+        if (e) { e.stopPropagation(); e.preventDefault(); }
+        
+        var targetRow = data.find(x => x.id === rowId);
+        if (!targetRow) return;
+
+        if (!confirm(t('delConfirm', { loc: targetRow.Location, sku: targetRow._originSKU, qty: targetRow.Quantity }))) {
+            return; 
+        }
+
+        let op = document.getElementById('opName').value.trim() || "Unknown Operator";
+        recordLogAction("DELETE_ROW", `Operator [${op}] deleted row -> Loc: [${targetRow.Location}], SKU: [${targetRow._originSKU}], Qty: [${targetRow.Quantity}]`);
+        
+        data = data.filter(x => x.id !== rowId); render(); 
+        sendJsonpAction({ action: "delete", id: rowId });
+    }
+
+    function getFormattedFileName() {
+        const op = document.getElementById('opName').value.trim() || "User";
+        const dateStr = (typeof currentFilterDateDigits !== 'undefined' && currentFilterDateDigits) 
+                        ? currentFilterDateDigits 
+                        : getFormattedDateStr();
+        
+        if (currentSelectedSheetName && currentSelectedSheetName.trim() !== "") {
+            return `${currentSelectedSheetName.trim()}-PUTAWAY-${op}-${dateStr}.csv`;
+        } else {
+            return `PUTAWAY-${op}-${dateStr}.csv`;
+        }
+    }
+
+    function buildLogTxtContent() {
+        const op = document.getElementById('opName').value.trim() || "User";
+        let txtLines = [];
+        if (auditLogPool && auditLogPool.length > 0) {
+            auditLogPool.forEach(log => {
+                if (typeof log === 'object') {
+                    txtLines.push(`[${log.Timestamp || ''}] [${log.Operator || op}] [Cabinet: ${log.Cabinet || ''}] [Action: ${log.Action || ''}] - ${log.Detail || ''}`);
+                } else {
+                    txtLines.push(`[${new Date().toLocaleString()}] [${op}] ${log}`);
+                }
+            });
+        } else {
+            txtLines.push(`[${new Date().toLocaleString()}] [${op}] No operation modifications recorded in this session.`);
+        }
+        return txtLines.join("\r\n");
+    }
+
+    function formatCsvString(rowsArray) {
+        return rowsArray.map(e => e.map(cell => `"${String(cell ?? "").replace(/"/g, '""')}"`).join(",")).join("\n");
+    }
+
+    async function exportCsv() {
+        try {
+            const op = document.getElementById('opName').value.trim() || "User";
+            
+            if (typeof refreshHistoricalDataNames === 'function') {
+                refreshHistoricalDataNames();
+            }
+
+            let activeScopeData = (typeof getFilteredActiveData === 'function') 
+                                ? getFilteredActiveData() 
+                                : data;
+
+            if (!activeScopeData || activeScopeData.length === 0) {
+                alert("⚠️ 当前视图没有可以导出的数据！");
+                return;
+            }
+
+            const {masterRows, poGroups, splitHeaders} = buildPutawayExportPayload(activeScopeData, dbDailyList, currentSelectedSheetName, op, currentFilterDateDigits);
+
+            const zip = new JSZip();
+            const dataFileName = getFormattedFileName();
+            const baseNameWithoutExt = dataFileName.replace(/\.csv$/i, "");
+            const logFileName = `${baseNameWithoutExt}_LOG.txt`;
+            const zipFileName = `${baseNameWithoutExt}.zip`;
+
+            zip.file(dataFileName, "\uFEFF" + formatCsvString(masterRows));
+
+            poGroups.forEach((group, poName) => {
+                let cleanPoCode = poName.replace(/-/g, "").replace(/[\\/:*?"<>|]/g, "_");
+                let totalQtyFormatted = Number.isInteger(group.totalQty) ? group.totalQty : Number(group.totalQty.toFixed(4));
+                let poFileName = `${cleanPoCode}-${totalQtyFormatted}.csv`;
+                let poCsvRows = [splitHeaders, ...group.rows];
+                zip.file(poFileName, "\uFEFF" + formatCsvString(poCsvRows));
+            });
+
+            zip.file(logFileName, "\uFEFF" + buildLogTxtContent());
+
+            const zipBlob = await zip.generateAsync({ type: "blob" });
+            const link = document.createElement("a");
+            link.href = URL.createObjectURL(zipBlob);
+            link.setAttribute("download", zipFileName);
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+            setTimeout(() => URL.revokeObjectURL(link.href), 2000);
+
+        } catch (err) {
+            console.error("Export error caught:", err);
+            alert("❌ 导出失败: " + err.message);
+        }
+    }
+// Shared allocation engine from Warehouse v29.46; original CSV fields & grouping preserved.
+function buildPutawayExportPayload(activeScopeData, dbDailyList, currentSelectedSheetName, op, currentFilterDateDigits) {
+            const headers = [
+                'PO', 'SKU', 'Name', 'BatchSerialNumber', 'SupplierSKU',
+                'ExpiryDate_YYYYMMDD', 'Quantity', 'Location', 'DateReceived_YYYYMMDD', 
+                'Received', 'Exception_Note', 'Operator'
+            ];
+
+            const splitHeaders = headers.slice(1, 10);
+
+            let poQuotaPool = {};
+            let defaultFallbackPo = "N/A";
+
+            if (Array.isArray(dbDailyList)) {
+                dbDailyList.forEach(item => {
+                    let skuKey = item.sku;
+                    if (item.po && String(item.po).trim() !== "") {
+                        defaultFallbackPo = String(item.po).trim();
+                    }
+                    if (!poQuotaPool[skuKey]) {
+                        poQuotaPool[skuKey] = [];
+                    }
+                    poQuotaPool[skuKey].push({
+                        po: item.po || defaultFallbackPo,
+                        remPlan: Number(item.plan) || 0,
+                        totalPlan: Number(item.plan) || 0
+                    });
+                });
+            }
+
+            if (currentSelectedSheetName && currentSelectedSheetName.trim() !== "") {
+                defaultFallbackPo = currentSelectedSheetName.trim();
+            }
+
+            let unmergedRows = [];
+
+            activeScopeData.forEach(row => {
+                let skuKey = row._originSKU || "";
+                let unassignedQty = Number(row.Quantity) || 0;
+                let fullSku = row.SKU || row._originSKU || "";
+                let goodsName = row.Name || "N/A";
+                let fullLocation = row.FullLocation ? row.FullLocation : ("Patiki Warehouse: " + (row.Location || ""));
+                let rowOperator = row.Operator || op;
+                let rowDate = row.Date || currentFilterDateDigits;
+                let rowOriginalPo = row.PO || defaultFallbackPo;
+
+                let poList = poQuotaPool[skuKey];
+
+                if (poList && poList.length > 0) {
+                    for (let i = 0; i < poList.length; i++) {
+                        let poObj = poList[i];
+                        if (unassignedQty <= 0) break;
+
+                        if (poObj.remPlan > 0) {
+                            let takeQty = Math.min(poObj.remPlan, unassignedQty);
+                            poObj.remPlan -= takeQty;
+                            unassignedQty -= takeQty;
+
+                            unmergedRows.push({
+                                po: poObj.po || rowOriginalPo,
+                                sku: fullSku,
+                                name: goodsName,
+                                batch: "",
+                                supplierSku: "",
+                                expiry: "",
+                                qty: takeQty,
+                                loc: fullLocation,
+                                date: rowDate,
+                                received: "TRUE",
+                                note: "OK",
+                                op: rowOperator
+                            });
+                        }
+                    }
+
+                    if (unassignedQty > 0) {
+                        let lastPo = poList[poList.length - 1].po || rowOriginalPo;
+                        unmergedRows.push({
+                            po: lastPo,
+                            sku: fullSku,
+                            name: goodsName,
+                            batch: "",
+                            supplierSku: "",
+                            expiry: "",
+                            qty: unassignedQty,
+                            loc: fullLocation,
+                            date: rowDate,
+                            received: "TRUE",
+                            note: "EXT",
+                            op: rowOperator
+                        });
+                    }
+                } else {
+                    unmergedRows.push({
+                        po: rowOriginalPo,
+                        sku: fullSku,
+                        name: goodsName,
+                        batch: "",
+                        supplierSku: "",
+                        expiry: "",
+                        qty: unassignedQty,
+                        loc: fullLocation,
+                        date: rowDate,
+                        received: "TRUE",
+                        note: "EXT",
+                        op: rowOperator
+                    });
+                }
+            });
+
+            let mergedMap = new Map();
+
+            unmergedRows.forEach(item => {
+                let poStr = String(item.po || "").trim().toUpperCase();
+                let skuStr = String(item.sku || "").trim().toUpperCase();
+                let locStr = String(item.loc || "").trim().toUpperCase();
+                let noteStr = String(item.note || "").trim().toUpperCase();
+
+                let key = `${poStr}||${skuStr}||${locStr}||${noteStr}`;
+
+                if (mergedMap.has(key)) {
+                    let existing = mergedMap.get(key);
+                    existing.qty = (Number(existing.qty) || 0) + (Number(item.qty) || 0);
+                } else {
+                    mergedMap.set(key, { ...item, qty: Number(item.qty) || 0 });
+                }
+            });
+
+            let masterRows = [headers];
+            let poGroups = new Map();
+
+            mergedMap.forEach(r => {
+                let fullRow = [
+                    r.po, r.sku, r.name, r.batch, r.supplierSku,
+                    r.expiry, r.qty, r.loc, r.date,
+                    r.received, r.note, r.op
+                ];
+                // 总表保留所有记录（含 EXT）
+                masterRows.push(fullRow);
+
+                // PO 拆分表不显示 EXT 记录
+                let isExtraItem = String(r.note || "").trim().toUpperCase() === "EXT";
+                if (!isExtraItem) {
+                    let rawPo = String(r.po || "N/A").trim() || "N/A";
+                    if (!poGroups.has(rawPo)) {
+                        poGroups.set(rawPo, { totalQty: 0, rows: [] });
+                    }
+                    let group = poGroups.get(rawPo);
+                    group.totalQty += (Number(r.qty) || 0);
+                    group.rows.push(fullRow.slice(1, 10));
+                }
+            });
+
+    return {masterRows, poGroups, splitHeaders};
+}
+// Canonical upload fingerprint: exclude descriptive names/operators, include every quantity,
+// destination, date, note, selected cabinet, scan cutoff and ordered PO quotas.
+function pwFingerprintText(container, date, since, daily, masterRows) {
+    const norm = x => String(x == null ? "" : x).trim();
+    const rows = masterRows.slice(1).map(r => JSON.stringify([
+        norm(r[0]).toUpperCase(), norm(r[1]).toUpperCase(),norm(r[3]),norm(r[4]),norm(r[5]),
+        Number(r[6]),norm(r[7]),norm(r[8]).replace(/\D/g,""),norm(r[9]).toUpperCase(),norm(r[10]).toUpperCase()
+    ])).sort();
+    const plan = daily.map(r=>[norm(r.po).toUpperCase(),norm(r.sku).toUpperCase(),Number(r.plan)]);
+    return JSON.stringify([container,date,Number(since),plan,rows]);
+}
+
+    async function openCin7Manager() {
+        const btn = document.getElementById("btnCin7");
+        let popup = null;
+        try {
+            if (!/^https:\/\/script\.google\.com\/(?:macros|a\/macros\/[A-Za-z0-9.-]+)\/s\/[A-Za-z0-9_-]+\/exec$/.test(CIN7_MANAGER_URL))
+                throw Error("CIN7 manager URL is not configured.");
+            if (!dailyActive || !currentSelectedSheetName || !dbDailyList.length) throw Error("请先选择有效柜号 / Select a container.");
+            if (!/^[A-Z][A-Z0-9-]{2,39}$/.test(currentSelectedSheetName)) throw Error("Invalid container name.");
+            if (!/^\d{8}$/.test(currentFilterDateDigits)) throw Error("Invalid receipt date.");
+            if ([1,2,3,4,5,6].some(i=>document.getElementById("s"+i).value.trim() || document.getElementById("q"+i).value.trim()))
+                throw Error("请先保存或清除尚未提交的录入 / Save or clear pending inputs.");
+            refreshHistoricalDataNames();
+            const rows = getFilteredActiveData();
+            if (!rows.length) throw Error("No active receiving data.");
+            const since = Number(localStorage.getItem("wh_screen_clear_timestamp") || "0");
+            const date = currentFilterDateDigits.slice(0,4)+"-"+currentFilterDateDigits.slice(4,6)+"-"+currentFilterDateDigits.slice(6,8);
+            const container = currentSelectedSheetName;
+            const {masterRows} = buildPutawayExportPayload(rows,dbDailyList,container,document.getElementById("opName").value.trim()||"User",currentFilterDateDigits);
+            const raw = pwFingerprintText(container,date,since,dbDailyList,masterRows);
+            if(!window.crypto || !crypto.subtle) throw Error("HTTPS is required for the CIN7 manager.");
+            // Open during the click, prevent the privileged window accessing this page.
+            popup = window.open("about:blank", "_blank");
+            if(!popup) throw Error("Please allow pop-ups for this page.");
+            popup.opener = null;
+            btn.disabled = true;
+            const hash = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(raw))),b=>b.toString(16).padStart(2,"0")).join("");
+            const url = new URL(CIN7_MANAGER_URL);
+            url.searchParams.set("container",container);
+            url.searchParams.set("date",date);
+            url.searchParams.set("since",String(since));
+            url.searchParams.set("fingerprint",hash);
+            popup.location.replace(url.href);
+        } catch(e) {
+            if(popup && !popup.closed) popup.close();
+            alert(e.message);
+        } finally { btn.disabled = false; }
+    }
+
+</script>
+</body>
+</html>
