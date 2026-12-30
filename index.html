@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-    <title>Warehouse Putaway V2.0</title>
+    <title>Warehouse Putaway V2.0.3.1</title>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
     <style>
@@ -92,7 +92,7 @@
 <div class="main-wrapper">
     <div class="panel-right">
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;">
-            <div class="ver-tag">Ver: Putaway V2.0.3</div>
+            <div class="ver-tag">Ver: Putaway V2.0.3.1</div>
             <button class="btn-lang" onclick="toggleLanguage()" id="langToggleBtn">🌐 EN / 中文</button>
         </div>
 
@@ -160,10 +160,13 @@
     const BATCH_WEB_API_URL = "https://script.google.com/macros/s/AKfycbyQT2pvRXzyy02dYzvBEITy4AIJA_TTv130JkIvzQIl-FI6e1lJNOrme4wRqxJFTBmvOA/exec";
     const APP_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbyuwspiWzxRItdBNEh4rXkmUnY0W914I0CApzWAYNO0GtHWaOYovGAh96usIlr43sC5rA/exec";
 
-    let auditLogPool = [];
+    // Keep audit data indexed; never sort or serialize the whole history on a scan.
+    const auditLogIndex = new Map(), auditModernSignatures = new Set();
     let dbMaster = {}, dbDailyList = [], setLoc = new Set(), dbLocMap = {}, data = [], rawNetworkPool = [];
     let dailyActive = false, audioCtx = null;
-    let isUserTyping = false;
+    let isUserTyping = false, lastInputActivity = 0, focusReleaseTimer = null;
+    let networkReadInFlight = false, networkMutationVersion = 0, networkHoldUntil = 0;
+    let networkLegacyRead = false, networkRenderPending = false, networkRenderFrame = null;
     let currentSelectedSheetName = "";
     let currentLang = localStorage.getItem('wh_lang') || 'zh';
     let currentFilterDateDigits = getFormattedDateStr();
@@ -262,6 +265,9 @@
     let auditCloudLogs = [], auditPending = new Map(), auditFlushPromise = null;
     let auditCloudTime = 0, auditSyncError = "", auditStorageWarning = "", auditTimer = null;
     let auditRecoveryDone = false, auditExporting = false, auditDevice = "";
+    let auditCacheTimer = null, auditCacheDirty = false, auditReadPromise = null, auditHistoryTimer = null;
+    let auditReadError = "", auditStatusKey = "";
+    const auditDateFormatter = new Intl.DateTimeFormat("en-GB",{timeZone:"Pacific/Auckland",year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",second:"2-digit",hourCycle:"h23"});
     function auditId() {
         return (window.crypto && crypto.randomUUID) ? crypto.randomUUID() :
             "evt-"+Date.now().toString(36)+"-"+Math.random().toString(36).slice(2)+"-"+Math.random().toString(36).slice(2);
@@ -279,7 +285,7 @@
         if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(s)) return s;
         const d=value instanceof Date?value:new Date(s);
         if ((!/GMT|T\d{2}:/.test(s)&&!(value instanceof Date))||isNaN(d.getTime())) return s;
-        const parts=new Intl.DateTimeFormat("en-GB",{timeZone:"Pacific/Auckland",year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",second:"2-digit",hourCycle:"h23"}).formatToParts(d);
+        const parts=auditDateFormatter.formatToParts(d);
         const a=Object.fromEntries(parts.map(p=>[p.type,p.value]));
         return a.year+"-"+a.month+"-"+a.day+" "+a.hour+":"+a.minute+":"+a.second;
     }
@@ -291,7 +297,10 @@
     function auditSig(log){return JSON.stringify([log.Timestamp,log.Operator,log.Cabinet,log.Action,log.Detail]);}
     function auditStatus() {
         const el=document.getElementById("auditCloudStat");if(!el)return;
-        const warning=auditSyncError||auditStorageWarning;
+        const warning=auditSyncError||auditStorageWarning||auditReadError;
+        const statusKey=JSON.stringify([auditCloudLogs.length,auditPending.size,warning,!!auditCloudTime,currentLang]);
+        if(statusKey===auditStatusKey)return;
+        auditStatusKey=statusKey;
         el.textContent=currentLang==="zh"?
           "审计日志 · 云端 "+auditCloudLogs.length+" 条 · 本机待同步 "+auditPending.size+" 条"+(warning?" · "+warning:(!auditCloudTime?" · 等待云端":"")):
           "Audit logs · Cloud "+auditCloudLogs.length+" · Pending "+auditPending.size+(warning?" · "+warning:(!auditCloudTime?" · Waiting for cloud":""));
@@ -302,17 +311,43 @@
     function auditCachedRows() {
         try {const x=JSON.parse(localStorage.getItem(AUDIT_CACHE_KEY)||"[]");return Array.isArray(x)?x:[];}catch(e){return [];}
     }
-    function mergeAuditLogs(incomingLogs) {
-        const combined=[...auditLogPool,...(Array.isArray(incomingLogs)?incomingLogs:[])].filter(Boolean).map(normalizeAudit);
-        const modernSigs=new Set(combined.filter(x=>x.EventID).map(auditSig));
-        const ids=new Map(),legacy=new Map();
-        for(const e of combined){
-            if(e.EventID)ids.set(e.EventID,e);
-            else if(!modernSigs.has(auditSig(e)))legacy.set(auditSig(e),e);
+    function auditScheduleCache() {
+        if(auditCacheTimer!==null||!auditCacheDirty)return;
+        // The pending queue is already durable per event. Full-history cache
+        // serialization is optional and must not interrupt keyboard/scanner input.
+        auditCacheTimer=setTimeout(()=>{
+            auditCacheTimer=null;
+            if(Date.now()-lastInputActivity<1500){auditScheduleCache();return;}
+            const save=()=>{
+                if(Date.now()-lastInputActivity<1500){auditScheduleCache();return;}
+                if(!auditCacheDirty)return;
+                try{
+                    localStorage.setItem(AUDIT_CACHE_KEY,JSON.stringify(Array.from(auditLogIndex.values())));
+                    auditCacheDirty=false;
+                }catch(e){auditStorageWarning="Local log cache full; cloud/pending data retained";}
+                auditStatus();
+            };
+            if(typeof window.requestIdleCallback==="function")window.requestIdleCallback(save,{timeout:5000});
+            else save();
+        },4000);
+    }
+    function mergeAuditLogs(incomingLogs,cache=true) {
+        if(!Array.isArray(incomingLogs)||!incomingLogs.length)return;
+        let changed=false;
+        for(const raw of incomingLogs){
+            if(!raw)continue;
+            const e=normalizeAudit(raw),sig=auditSig(e);
+            const key=e.EventID?"id:"+e.EventID:"legacy:"+sig;
+            if(e.EventID){
+                auditModernSignatures.add(sig);
+                if(auditLogIndex.delete("legacy:"+sig))changed=true;
+            }else if(auditModernSignatures.has(sig))continue;
+            const prior=auditLogIndex.get(key);
+            if(!prior||auditSig(prior)!==sig||prior.Source!==e.Source||prior.Device!==e.Device){
+                auditLogIndex.set(key,e);changed=true;
+            }
         }
-        auditLogPool=[...ids.values(),...legacy.values()].sort((a,b)=>a.Timestamp.localeCompare(b.Timestamp));
-        try{localStorage.setItem(AUDIT_CACHE_KEY,JSON.stringify(auditLogPool));}catch(e){auditStorageWarning="Local log cache full; keep this page open";}
-        auditStatus();
+        if(changed&&cache){auditCacheDirty=true;auditScheduleCache();}
     }
     function auditLoadPending() {
         try{
@@ -320,7 +355,9 @@
                 const k=localStorage.key(i);
                 if(k&&k.startsWith(AUDIT_PENDING_PREFIX)){
                     const e=normalizeAudit(JSON.parse(localStorage.getItem(k)));
-                    if(e.EventID&&k===AUDIT_PENDING_PREFIX+e.EventID)auditPending.set(e.EventID,e);
+                    if(e.EventID&&k===AUDIT_PENDING_PREFIX+e.EventID&&!auditPending.has(e.EventID)){
+                        auditPending.set(e.EventID,e);mergeAuditLogs([e]);
+                    }
                 }
             }
         }catch(e){auditStorageWarning="Cannot read pending log cache";}
@@ -329,14 +366,14 @@
         const e=normalizeAudit(entry);auditPending.set(e.EventID,e);
         try{localStorage.setItem(AUDIT_PENDING_PREFIX+e.EventID,JSON.stringify(e));}
         catch(err){auditStorageWarning="Pending log not yet stored locally; keep this page open";}
-        mergeAuditLogs([e]);auditSchedule();
+        mergeAuditLogs([e]);auditStatus();auditSchedule();
         return e;
     }
     function recordLogAction(actionType, detail, syncToCloud = true) {
         const entry={Timestamp:auditTime(new Date()),Operator:document.getElementById("opName").value.trim()||"User",
             Cabinet:currentSelectedSheetName||"GLOBAL",Action:actionType,Detail:detail,EventID:auditId(),
             Device:auditDeviceId(),Source:"USER_ACTION"};
-        if(syncToCloud)auditEnqueue(entry);else mergeAuditLogs([entry]);
+        if(syncToCloud)auditEnqueue(entry);else {mergeAuditLogs([entry]);auditStatus();}
     }
     function auditAck(id) {
         auditPending.delete(id);
@@ -348,7 +385,7 @@
         // recovered/unverified label (old events were not acknowledged).
         auditLoadPending();
         const sigs=new Set([...cloud,...auditPending.values()].map(auditSig));
-        for(const raw of [...auditCachedRows(),...auditLogPool]){
+        for(const raw of Array.from(auditLogIndex.values())){
             const e=normalizeAudit(raw),sig=auditSig(e);
             if(e.EventID||!e.Timestamp||!e.Action||sigs.has(sig))continue;
             sigs.add(sig);auditEnqueue({...e,EventID:auditId(),Device:auditDeviceId(),Source:"LEGACY_RECOVERED_UNVERIFIED"});
@@ -357,11 +394,14 @@
     function auditAcceptCloud(logs,recover=false) {
         if(!Array.isArray(logs))throw Error("Cloud audit response has no logs array");
         auditCloudLogs=logs.filter(Boolean).map(normalizeAudit);auditCloudTime=Date.now();
-        if(recover||!auditRecoveryDone){auditRecoveryDone=true;auditRecoverLegacy(auditCloudLogs);}
+        if(!auditRecoveryDone||recover){
+            if(recover)mergeAuditLogs(auditCachedRows(),false);
+            auditRecoverLegacy(auditCloudLogs);auditRecoveryDone=true;
+        }
         mergeAuditLogs(auditCloudLogs);
         const ids=new Map(auditCloudLogs.filter(e=>e.EventID).map(e=>[e.EventID,e]));
         for(const [id,e] of auditPending)if(ids.has(id)&&auditSig(ids.get(id))===auditSig(e))auditAck(id);
-        auditStatus();
+        auditReadError="";auditStatus();
     }
     function auditRequest(action,params={}) {
         return new Promise((resolve,reject)=>{
@@ -382,22 +422,42 @@
         });
     }
     async function auditReadLatest(recover=false) {
-        const r=await auditRequest("getLogs");
-        if(r.status!=="logs"||!Array.isArray(r.logs))throw Error("Invalid cloud logs response");
-        auditAcceptCloud(r.logs,recover);return auditCloudLogs;
+        // Do not overlap background history reads with forced export reads.
+        if(auditReadPromise){try{await auditReadPromise;}catch(e){}}
+        const run=(async()=>{
+            const r=await auditRequest("getLogs");
+            if(r.status!=="logs"||!Array.isArray(r.logs))throw Error("Invalid cloud logs response");
+            auditAcceptCloud(r.logs,recover);return auditCloudLogs;
+        })();
+        auditReadPromise=run;
+        try{return await run;}finally{if(auditReadPromise===run)auditReadPromise=null;}
+    }
+    function scheduleAuditHistory(delay=60000) {
+        if(auditHistoryTimer!==null)return;
+        auditHistoryTimer=setTimeout(async()=>{
+            auditHistoryTimer=null;
+            // Keep frequent 5-second scanner polling light. Historical audit
+            // synchronization is separate; export always performs a fresh read.
+            if(auditExporting||auditReadPromise||Date.now()-lastInputActivity<1500){
+                scheduleAuditHistory(5000);return;
+            }
+            try{await auditReadLatest();}
+            catch(e){auditReadError=e.message||"Audit history unavailable";auditStatus();}
+            finally{scheduleAuditHistory();}
+        },delay);
     }
     function auditSchedule(delay=700) {
         if(auditTimer!==null)return;
         auditTimer=setTimeout(()=>{auditTimer=null;flushAuditQueue();},delay);
     }
-    async function flushAuditQueue() {
+    async function flushAuditQueue(force=false) {
         if(auditFlushPromise)return auditFlushPromise;
         auditFlushPromise=(async()=>{
             auditLoadPending();
             try{
                 // Limit queued GET size and flush serially so acknowledgements
                 // cannot arrive out of order or interrupt the normal scan poll.
-                for(let count=0;count<20&&auditPending.size;count++){
+                for(let count=0;count<(force?20:2)&&auditPending.size;count++){
                     let batch=[];
                     for(const e of auditPending.values()){
                         if(batch.length&&(batch.length>=6||encodeURIComponent(JSON.stringify([...batch,e])).length>1500))break;
@@ -418,13 +478,14 @@
         try{
             latest=(await auditReadLatest(true)).slice();
             if(auditPending.size||auditFlushPromise){
-                await flushAuditQueue();
+                if(auditFlushPromise)await auditFlushPromise;
+                await flushAuditQueue(true);
                 latest=(await auditReadLatest()).slice();
             }
             cloudOK=true;
         }catch(e){readError=e.message;}
         auditLoadPending();
-        const base=cloudOK?latest:auditLogPool;
+        const base=cloudOK?latest:Array.from(auditLogIndex.values());
         const rows=base.slice(),ids=new Set(base.map(e=>e.EventID).filter(Boolean)),sigs=new Set(base.map(auditSig));
         for(const e of auditPending.values()){
             if(ids.has(e.EventID)||(e.Source==="LEGACY_RECOVERED_UNVERIFIED"&&sigs.has(auditSig(e))))continue;
@@ -486,9 +547,7 @@
         const op = localStorage.getItem('wh_v820_op'), cachedLocsText = localStorage.getItem('wh_v825_cached_locs'), localLogs = localStorage.getItem('wh_v828_audit_logs');
         if (op) document.getElementById('opName').value = op;
         if (cachedLocsText) { buildLocationsEngine(cachedLocsText, true); }
-        if (localLogs) {
-            auditLogPool = auditCachedRows();
-        }
+        if (localLogs) mergeAuditLogs(auditCachedRows(),false);
         
         fetchCloudMasterDualChannels();
         fetchCloudLocations();
@@ -498,29 +557,37 @@
         auditStatus();
         if(auditPending.size)auditSchedule();
         syncNetworkPool();
-        setInterval(syncNetworkPool, 5000); 
+        setInterval(syncNetworkPool, 5000);
+        scheduleAuditHistory(3000);
         
         setupFocusAndEnterListeners();
     };
 
     function setupFocusAndEnterListeners() {
-        const inputs = document.querySelectorAll('input');
-        inputs.forEach(input => {
-            input.addEventListener('focus', () => { 
-                isUserTyping = true; 
-                input.select(); 
-            });
-            input.addEventListener('blur', () => { 
-                setTimeout(() => {
-                    const activeElement = document.activeElement;
-                    if (!activeElement || activeElement.tagName !== 'INPUT') {
-                        isUserTyping = false;
-                    }
-                }, 300);
-            });
+        // Preserve original input/focus protection, including quantity fields
+        // created later by render(). No background redraw may remove a focused input.
+        document.addEventListener("focusin",e=>{
+            const input=e.target;
+            if(input&&input.tagName==="INPUT"){
+                if(focusReleaseTimer!==null){clearTimeout(focusReleaseTimer);focusReleaseTimer=null;}
+                isUserTyping=true;lastInputActivity=Date.now();
+                try{input.select();}catch(err){}
+            }
+        });
+        document.addEventListener("input",()=>{lastInputActivity=Date.now();});
+        document.addEventListener("focusout",()=>{
+            if(focusReleaseTimer!==null)clearTimeout(focusReleaseTimer);
+            focusReleaseTimer=setTimeout(()=>{
+                focusReleaseTimer=null;
+                if(!document.activeElement||document.activeElement.tagName!=="INPUT"){
+                    isUserTyping=false;
+                    if(networkRenderPending)scheduleNetworkRender();
+                }
+            },300);
         });
 
         document.addEventListener('keydown', function (e) {
+            lastInputActivity=Date.now();
             if (e.key === 'Enter') {
                 const inputsArr = Array.from(document.querySelectorAll('input:not([type="hidden"]):not([disabled])'));
                 const activeElement = document.activeElement;
@@ -634,50 +701,78 @@
         render();
     }
 
-    function syncNetworkPool() {
-        var script = document.createElement("script");
-        script.src = APP_SCRIPT_URL + (APP_SCRIPT_URL.includes("?") ? "&" : "?") + "t=" + Date.now();
-        script.id = "jsonp_sync_script";
-        var oldScript = document.getElementById("jsonp_sync_script");
-        if(oldScript) oldScript.parentNode.removeChild(oldScript);
-        document.getElementsByTagName("head")[0].appendChild(script);
+    function sameScanRow(a,b) {
+        return a&&b&&a.id===b.id&&a._originSKU===b._originSKU&&
+            (a._savedSKU??a.SKU)===b.SKU&&(a._savedName??a.Name)===b.Name&&
+            a.Quantity===b.Quantity&&a.Location===b.Location&&a.FullLocation===b.FullLocation&&
+            a.Date===b.Date&&a.Operator===b.Operator;
+    }
+    function scheduleNetworkRender() {
+        networkRenderPending=true;
+        if(isUserTyping||networkRenderFrame!==null)return;
+        networkRenderFrame=requestAnimationFrame(()=>{
+            networkRenderFrame=null;
+            if(isUserTyping||document.activeElement?.tagName==="INPUT")return;
+            if(networkRenderPending)render();
+        });
+    }
+    async function syncNetworkPool() {
+        if(networkReadInFlight||Date.now()<networkHoldUntil)return;
+        networkReadInFlight=true;
+        const startedVersion=networkMutationVersion;
+        try{
+            let response=await auditRequest(networkLegacyRead?"":"getPool");
+            if(response.status==="unknown_action"){
+                networkLegacyRead=true;
+                response=await auditRequest("");
+            }
+            if(startedVersion!==networkMutationVersion)return; // discard read started before a local mutation
+            const pool=Array.isArray(response)?response:response.pool;
+            if(!Array.isArray(pool))throw Error("Invalid scan data response");
+            rawNetworkPool=pool;
+            // Older V2.0.3 servers may return logs with every poll; use the
+            // dedicated audit-history request instead of reprocessing them here.
+            filterNetworkDataByCurrentDate();
+        }catch(err){
+            const banner=document.getElementById("networkStat");
+            const msg=currentLang==="zh"?"⚠️ 扫描同步暂时失败，保留当前数据":"⚠️ Scan sync temporarily unavailable; local view retained";
+            if(banner.textContent!==msg)banner.textContent=msg;
+        }finally{networkReadInFlight=false;}
     }
 
+    // Keep the legacy action callback for the existing insert/update/delete
+    // routes and any previously issued requests.
     window.jsonpCallback = function(response) {
-        if (response && response.pool !== undefined) {
-            rawNetworkPool = response.pool;
-            if (Array.isArray(response.logs)) {
-                auditAcceptCloud(response.logs);
-            }
-        } else if (Array.isArray(response)) {
-            rawNetworkPool = response;
-        } else {
-            return;
-        }
-
+        if(response&&Array.isArray(response.pool))rawNetworkPool=response.pool;
+        else if(Array.isArray(response))rawNetworkPool=response;
+        else return;
         filterNetworkDataByCurrentDate();
     };
 
-    function filterNetworkDataByCurrentDate() {
-        const netBanner = document.getElementById('networkStat');
-        
-        data = rawNetworkPool.filter(d => {
-            if (!d || !d.Date) return false;
-            let cloudDateDigits = String(d.Date).replace(/\D/g, "");
-            return cloudDateDigits === currentFilterDateDigits;
-        }).map(d => ({...d, _savedSKU: d.SKU, _savedName: d.Name}));
-
-        refreshHistoricalDataNames();
-        
-        if (!isUserTyping) {
-            requestAnimationFrame(() => { render(); });
+    function filterNetworkDataByCurrentDate(force=false) {
+        const netBanner=document.getElementById("networkStat");
+        const next=rawNetworkPool.filter(d=>d&&d.Date&&
+            String(d.Date).replace(/\D/g,"")===currentFilterDateDigits);
+        const changed=next.length!==data.length||next.some((row,i)=>!sameScanRow(data[i],row));
+        if(changed){
+            data=next.map(d=>({...d,_savedSKU:d.SKU,_savedName:d.Name}));
+            refreshHistoricalDataNames();
         }
-        
-        netBanner.innerText = t('syncOnline', { date: currentFilterDateDigits, count: data.length, total: rawNetworkPool.length });
-        netBanner.style.background = "#f6ffed"; netBanner.style.borderColor = "#b7eb8f"; netBanner.style.color = "#52c41a";
+        if(changed||force)scheduleNetworkRender();
+        const msg=t("syncOnline",{date:currentFilterDateDigits,count:data.length,total:rawNetworkPool.length});
+        // Identical snapshots must not cause layout/DOM work every 5 seconds.
+        if(netBanner.textContent!==msg)netBanner.textContent=msg;
+        if(netBanner.dataset.state!=="online"){
+            netBanner.dataset.state="online";
+            netBanner.style.background="#f6ffed";netBanner.style.borderColor="#b7eb8f";netBanner.style.color="#52c41a";
+        }
     }
 
     function sendJsonpAction(params) {
+        // Protect optimistic input from a read already in flight; no write retries.
+        if(["insert","updateQty","delete"].includes(params.action)){
+            networkMutationVersion++;networkHoldUntil=Date.now()+1500;
+        }
         var paramsStr = "";
         for (var key in params) { paramsStr += "&" + key + "=" + encodeURIComponent(params[key]); }
         var url = APP_SCRIPT_URL + (APP_SCRIPT_URL.includes("?") ? "" : "?") + paramsStr + "&t=" + Date.now();
@@ -761,7 +856,7 @@
                     }
                 });
                 refreshHistoricalDataNames();
-                if (!isUserTyping) render();
+                scheduleNetworkRender();
             }});
         }});
     }
@@ -816,7 +911,7 @@ function pwSavedScanIdentity(origin, savedSku, savedName, master) {
             localStorage.setItem("wh_screen_clear_timestamp", "0");
             currentFilterDateDigits = inputDate.replace(/\D/g, "");
             
-            filterNetworkDataByCurrentDate();
+            filterNetworkDataByCurrentDate(true);
             
             recordLogAction("RECOVER_BACKUP", `User restored backup for date: ${currentFilterDateDigits}`);
             alert(t('recoverDone'));
@@ -835,6 +930,7 @@ function pwSavedScanIdentity(origin, savedSku, savedName, master) {
     }
 
     function render() {
+        networkRenderPending=false;
         const tbody = document.querySelector("#mainTable tbody");
         
         let realSkuTotals = {}; 
